@@ -1,0 +1,10 @@
+import { body } from 'express-validator';
+
+/** Matches Flutter `Validators.isValidPassword` (min 6). Stronger rules optional for production. */
+export const registerValidator = [
+  body('name').trim().notEmpty().isLength({ min: 2, max: 100 }),
+  body('email').isEmail().normalizeEmail(),
+  body('password').isLength({ min: 6, max: 128 }),
+];
+
+export const loginValidator = [body('email').isEmail().normalizeEmail(), body('password').notEmpty()];
