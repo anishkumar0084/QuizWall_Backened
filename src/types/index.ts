@@ -85,4 +85,6 @@ export interface AuthenticatedRequest extends Request {
   user?: JwtPayload;
   /** Set by `requireAnonymousDeviceWhenNoUser` when guest play sends `X-Device-Id`. */
   anonymousDeviceId?: string;
+  /** Set by `/profile/me/avatar` (multer). */
+  file?: Express.Multer.File;
 }

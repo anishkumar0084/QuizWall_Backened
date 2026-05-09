@@ -1,10 +1,16 @@
+import { config } from '../../config/env';
 import { query } from '../../config/database';
 import { HttpError } from '../../utils/httpError';
+import { normalizeStudyGoalSlug } from '../../utils/studyGoal.util';
 import { comparePassword, hashPassword } from '../../utils/hash.util';
 import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from '../../utils/jwt.util';
+import { OAuth2Client } from 'google-auth-library';
+
+const googleOAuthClient = new OAuth2Client(config.GOOGLE_OAUTH_CLIENT_ID);
 
 function rowToUser(row: Record<string, unknown>) {
   const created = row.created_at as Date;
+  const exam = row.target_exam != null ? String(row.target_exam) : 'general';
   return {
     id: row.id as string,
     name: row.name as string,
@@ -15,21 +21,23 @@ function rowToUser(row: Record<string, unknown>) {
     totalScore: Number(row.total_score ?? 0),
     streak: Number(row.current_streak ?? 0),
     createdAt: created ? new Date(created).toISOString() : undefined,
+    targetExam: exam || 'general',
   };
 }
 
 export class AuthService {
-  async register(name: string, email: string, password: string) {
+  async register(name: string, email: string, password: string, targetExam?: string) {
     const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length > 0) {
       throw new HttpError(409, 'Email already registered');
     }
+    const goalSlug = await normalizeStudyGoalSlug(targetExam);
     const passwordHash = await hashPassword(password);
     const ins = await query(
-      `INSERT INTO users (name, email, password_hash)
-       VALUES ($1, $2, $3)
-       RETURNING id, name, email, avatar, role, is_active, total_score, current_streak, created_at`,
-      [name, email, passwordHash]
+      `INSERT INTO users (name, email, password_hash, target_exam)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, name, email, avatar, role, is_active, total_score, current_streak, created_at, target_exam`,
+      [name, email, passwordHash, goalSlug]
     );
     const userRow = ins.rows[0] as Record<string, unknown>;
     const userId = userRow.id as string;
@@ -59,7 +67,8 @@ export class AuthService {
 
   async login(email: string, password: string) {
     const r = await query(
-      `SELECT id, name, email, avatar, password_hash, role, is_active, total_score, current_streak, created_at
+      `SELECT id, name, email, avatar, password_hash, role, is_active, total_score, current_streak, created_at,
+              target_exam
        FROM users WHERE email = $1`,
       [email]
     );
@@ -86,12 +95,106 @@ export class AuthService {
       exp,
     ]);
 
-    const { password_hash: _p, ...rest } = row;
+    const { password_hash, ...rest } = row;
+    void password_hash;
     return {
       user: rowToUser(rest as Record<string, unknown>),
       accessToken,
       refreshToken,
     };
+  }
+
+  async googleLogin(idToken: string, _deviceId?: string, targetExam?: string) {
+    try {
+      const ticket = await googleOAuthClient.verifyIdToken({
+        idToken,
+        audience: config.GOOGLE_OAUTH_CLIENT_ID,
+      });
+      const payload = ticket.getPayload();
+      if (!payload || !payload.email) {
+        throw new HttpError(401, 'Invalid Google token payload');
+      }
+
+      const email = payload.email;
+      const name = payload.name || 'Google User';
+      const avatar = payload.picture || null;
+      let goalSlug: string | undefined;
+      if (targetExam !== undefined && String(targetExam).trim() !== '') {
+        goalSlug = await normalizeStudyGoalSlug(targetExam);
+      }
+
+      const r = await query(
+        `SELECT id, name, email, avatar, password_hash, role, is_active, total_score, current_streak, created_at,
+                target_exam
+         FROM users WHERE email = $1`,
+        [email]
+      );
+
+      let userId = '';
+      let role = 'user';
+      let userRow;
+
+      if (r.rows.length === 0) {
+        const passwordHash = await hashPassword(Math.random().toString(36).slice(-10));
+        const exam = goalSlug ?? 'neet';
+        const ins = await query(
+          `INSERT INTO users (name, email, password_hash, avatar, target_exam)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id, name, email, avatar, role, is_active, total_score, current_streak, created_at,
+                     target_exam`,
+          [name, email, passwordHash, avatar, exam]
+        );
+        userRow = ins.rows[0] as Record<string, unknown>;
+        userId = userRow.id as string;
+
+        await query(
+          `INSERT INTO leaderboard (user_id, total_score, total_quizzes, avg_score, rank)
+           VALUES ($1, 0, 0, 0, NULL)`,
+          [userId]
+        );
+      } else {
+        userRow = r.rows[0] as Record<string, unknown>;
+        if (!userRow.is_active) {
+          throw new HttpError(403, 'Account disabled');
+        }
+        userId = userRow.id as string;
+        role = userRow.role as string;
+
+        if (goalSlug) {
+          await query(`UPDATE users SET target_exam = $1, updated_at = NOW() WHERE id = $2`, [
+            goalSlug,
+            userId,
+          ]);
+        }
+
+        if (!userRow.avatar && avatar) {
+          await query(`UPDATE users SET avatar = $1 WHERE id = $2`, [avatar, userId]);
+          userRow.avatar = avatar;
+        }
+      }
+
+      const accessToken = generateAccessToken(userId, email, role);
+      const refreshToken = generateRefreshToken(userId);
+      const exp = new Date();
+      exp.setDate(exp.getDate() + 30);
+      await query(`INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES ($1, $2, $3)`, [
+        userId,
+        refreshToken,
+        exp,
+      ]);
+
+      const { password_hash, ...rest } = userRow;
+      void password_hash;
+      return {
+        user: rowToUser(rest as Record<string, unknown>),
+        accessToken,
+        refreshToken,
+      };
+    } catch (e) {
+      console.error(e);
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(401, 'Invalid Google ID token');
+    }
   }
 
   async refreshAccessToken(refreshToken: string) {

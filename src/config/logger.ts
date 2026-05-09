@@ -14,6 +14,11 @@ const consoleFormat = winston.format.combine(
   winston.format.printf(({ level, message, timestamp }) => `[${timestamp}] [${level}]: ${message}`)
 );
 
+const jsonLineFormat = winston.format.combine(
+  winston.format.timestamp(),
+  winston.format.json()
+);
+
 const transports: winston.transport[] = [];
 
 if (config.NODE_ENV !== 'production') {
@@ -27,19 +32,20 @@ if (config.NODE_ENV !== 'production') {
     new winston.transports.File({
       filename: path.join(logsDir, 'error.log'),
       level: 'error',
-      format: winston.format.combine(
-        winston.format.timestamp(),
-        winston.format.printf(({ level, message, timestamp }) => `[${timestamp}] [${level}]: ${message}`)
-      ),
+      format: jsonLineFormat,
     }),
     new winston.transports.File({
       filename: path.join(logsDir, 'combined.log'),
-      format: winston.format.combine(
-        winston.format.timestamp(),
-        winston.format.printf(({ level, message, timestamp }) => `[${timestamp}] [${level}]: ${message}`)
-      ),
+      format: jsonLineFormat,
     })
   );
+  if (config.LOG_JSON_STDOUT) {
+    transports.push(
+      new winston.transports.Console({
+        format: jsonLineFormat,
+      })
+    );
+  }
 }
 
 export const logger = winston.createLogger({

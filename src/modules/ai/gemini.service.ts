@@ -3,6 +3,21 @@ import { config } from '../../config/env';
 import { logger } from '../../config/logger';
 import { HttpError } from '../../utils/httpError';
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise
+      .then((v) => {
+        clearTimeout(t);
+        resolve(v);
+      })
+      .catch((e) => {
+        clearTimeout(t);
+        reject(e);
+      });
+  });
+}
+
 export interface GeneratedQuestion {
   question: string;
   option_a: string;
@@ -51,6 +66,32 @@ function parseQuestions(raw: string): GeneratedQuestion[] {
   return out;
 }
 
+/** Older IDs (e.g. gemini-1.5-flash) often return 404 on current generativelanguage.googleapis.com. */
+const GEMINI_MODEL_FALLBACKS = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash'] as const;
+
+async function generateTextWithModelFallback(
+  genAI: GoogleGenerativeAI,
+  prompt: string
+): Promise<string> {
+  const chain = [...new Set([config.GEMINI_MODEL, ...GEMINI_MODEL_FALLBACKS])];
+  let lastErr: unknown;
+  for (const modelId of chain) {
+    try {
+      const model = genAI.getGenerativeModel({ model: modelId });
+      const result = await withTimeout(
+        model.generateContent(prompt),
+        config.GEMINI_REQUEST_TIMEOUT_MS,
+        `Gemini ${modelId}`
+      );
+      return result.response.text();
+    } catch (e) {
+      lastErr = e;
+      logger.warn(`Gemini model "${modelId}" failed: ${e}`);
+    }
+  }
+  throw lastErr;
+}
+
 export class GeminiService {
   async generateQuestions(
     categoryName: string,
@@ -62,7 +103,6 @@ export class GeminiService {
       throw new HttpError(503, 'AI service not configured (GEMINI_API_KEY)');
     }
     const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL });
 
     const langLabel = language === 'hi' ? 'Hindi' : 'English';
     const prompt = `Generate ${count} multiple choice quiz questions about ${categoryName}.
@@ -75,8 +115,7 @@ Return ONLY a valid JSON array, no extra text, no markdown:
    "explanation": string }]`;
 
     const run = async (): Promise<GeneratedQuestion[]> => {
-      const result = await model.generateContent(prompt);
-      const text = result.response.text();
+      const text = await generateTextWithModelFallback(genAI, prompt);
       return parseQuestions(text);
     };
 

@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
+import multer from 'multer';
 import { JsonWebTokenError, TokenExpiredError } from 'jsonwebtoken';
 import { logger } from '../config/logger';
 import { config } from '../config/env';
@@ -12,11 +13,21 @@ export function errorMiddleware(
 ): void {
   logger.error(`${err.message || err}`);
 
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({ success: false, message: 'File too large' });
+      return;
+    }
+    res.status(400).json({ success: false, message: err.message });
+    return;
+  }
+
   if (err instanceof HttpError) {
     res.status(err.status).json({
       success: false,
       message: err.message,
       errors: err.details,
+      ...(err.code ? { code: err.code } : {}),
     });
     return;
   }

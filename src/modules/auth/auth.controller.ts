@@ -3,14 +3,29 @@ import { AuthenticatedRequest } from '../../types';
 import { authService } from './auth.service';
 
 export async function register(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const { name, email, password } = req.body as { name: string; email: string; password: string };
-  const result = await authService.register(name, email, password);
+  const { name, email, password, targetExam } = req.body as {
+    name: string;
+    email: string;
+    password: string;
+    targetExam?: string;
+  };
+  const result = await authService.register(name, email, password, targetExam);
   res.status(201).json(result);
 }
 
 export async function login(req: AuthenticatedRequest, res: Response): Promise<void> {
   const { email, password } = req.body as { email: string; password: string };
   const result = await authService.login(email, password);
+  res.json(result);
+}
+
+export async function googleAuth(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { idToken, deviceId, targetExam } = req.body as {
+    idToken: string;
+    deviceId?: string;
+    targetExam?: string;
+  };
+  const result = await authService.googleLogin(idToken, deviceId, targetExam);
   res.json(result);
 }
 

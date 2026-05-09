@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env
+data/firebase-service-account.json
 logs/
 *.log
 .DS_Store

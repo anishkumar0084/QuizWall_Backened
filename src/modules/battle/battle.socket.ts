@@ -1,0 +1,108 @@
+import type { Server as HttpServer } from 'http';
+import type { Namespace } from 'socket.io';
+import { Server } from 'socket.io';
+import { query } from '../../config/database';
+import { config } from '../../config/env';
+import { logger } from '../../config/logger';
+import { verifyAccessToken } from '../../utils/jwt.util';
+import { LiveBattleManager } from './live-battle.manager';
+import type { AuthSocket, BattleMode } from './live-battle.types';
+
+let battleNsRef: Namespace | null = null;
+
+export function getBattleOnlineCount(): number {
+  return battleNsRef?.sockets.size ?? 0;
+}
+
+export function attachLiveBattle(httpServer: HttpServer): Server {
+  const corsOrigin =
+    config.CORS_ORIGIN === '*'
+      ? true
+      : config.CORS_ORIGIN.split(',').map((s) => s.trim());
+
+  const io = new Server(httpServer, {
+    path: '/socket.io/',
+    cors: {
+      origin: corsOrigin,
+      credentials: true,
+    },
+  });
+
+  const ns = io.of('/battle');
+  battleNsRef = ns;
+
+  const manager = new LiveBattleManager(ns);
+
+  ns.use(async (socket, next) => {
+    try {
+      const auth = socket.handshake.auth as { token?: string } | undefined;
+      let token = auth?.token?.replace(/^Bearer\s+/i, '')?.trim();
+      if (!token) {
+        const h = socket.handshake.headers.authorization;
+        if (typeof h === 'string' && h.startsWith('Bearer ')) {
+          token = h.slice(7).trim();
+        }
+      }
+      if (!token) {
+        return next(new Error('Unauthorized'));
+      }
+      const p = verifyAccessToken(token);
+      socket.data.userId = p.userId;
+      const r = await query(
+        `SELECT name, COALESCE(NULLIF(TRIM(target_exam), ''), 'general') AS target_exam
+         FROM users WHERE id = $1`,
+        [p.userId]
+      );
+      const s = socket as AuthSocket;
+      if (r.rows.length > 0) {
+        const row = r.rows[0] as { name: string; target_exam: string };
+        s.data.displayName = String(row.name);
+        s.data.studyGoalSlug = String(row.target_exam).toLowerCase();
+      } else {
+        s.data.displayName = 'Player';
+        s.data.studyGoalSlug = 'general';
+      }
+      next();
+    } catch (e) {
+      logger.debug(`Battle socket auth failed: ${e instanceof Error ? e.message : e}`);
+      next(new Error('Unauthorized'));
+    }
+  });
+
+  ns.on('connection', (socket) => {
+    const s = socket as AuthSocket;
+
+    socket.on('battle:find_match', (payload: { categoryId?: string | null; mode?: string }) => {
+      const mode = (payload?.mode ?? 'quick') as BattleMode;
+      const categoryId =
+        payload?.categoryId === undefined || payload?.categoryId === null || payload?.categoryId === ''
+          ? null
+          : String(payload.categoryId);
+      manager.enqueueOrMatch(s, { categoryId, mode });
+    });
+
+    socket.on('battle:cancel_match', () => {
+      manager.cancelQueue(socket.id);
+    });
+
+    socket.on(
+      'battle:answer',
+      (payload: { roomId?: string; questionId?: string; selectedIndex?: number }) => {
+        const userId = s.data.userId!;
+        const roomId = String(payload?.roomId ?? '');
+        const qid = String(payload?.questionId ?? '');
+        const idx = Number(payload?.selectedIndex);
+        if (!roomId || !qid || Number.isNaN(idx)) {
+          return;
+        }
+        manager.submitAnswer(roomId, userId, qid, Math.trunc(idx));
+      }
+    );
+
+    socket.on('disconnect', () => {
+      manager.handleDisconnect(s);
+    });
+  });
+
+  return io;
+}

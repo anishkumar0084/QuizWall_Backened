@@ -1,4 +1,6 @@
 import rateLimit from 'express-rate-limit';
+import { config } from '../config/env';
+import { AuthenticatedRequest } from '../types';
 
 const msg = { success: false, message: 'Too many requests, please try again later.' };
 
@@ -24,4 +26,36 @@ export const quizLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: msg,
+});
+
+/** After `authenticate` — limits verified quiz submissions (server-graded). */
+export const quizSubmitLimiter = rateLimit({
+  windowMs: config.QUIZ_SUBMIT_RATE_WINDOW_MS,
+  max: config.QUIZ_SUBMIT_RATE_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: msg,
+  keyGenerator: (req) => {
+    const u = (req as AuthenticatedRequest).user?.userId;
+    return u ? `quiz:submit:${u}` : `quiz:submit:ip:${req.ip}`;
+  },
+});
+
+/** After optional auth + device id — limits client-reported score posts. */
+export const quizScoreLimiter = rateLimit({
+  windowMs: config.QUIZ_SCORE_RATE_WINDOW_MS,
+  max: config.QUIZ_SCORE_RATE_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: msg,
+  keyGenerator: (req) => {
+    const r = req as AuthenticatedRequest;
+    if (r.user?.userId) {
+      return `quiz:score:u:${r.user.userId}`;
+    }
+    if (r.anonymousDeviceId) {
+      return `quiz:score:d:${r.anonymousDeviceId}`;
+    }
+    return `quiz:score:ip:${req.ip}`;
+  },
 });

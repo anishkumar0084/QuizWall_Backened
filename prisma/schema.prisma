@@ -1,0 +1,229 @@
+// Introspection-style mirror of `database/migrations/*.sql` + `ensure-schema` guards.
+// Used for Prisma Client on modules that call `prisma.*`; most routes still use `pg` + `query()`.
+// `DATABASE_URL` must be set for `prisma db pull` (see `.env.example`).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model study_goals {
+  slug        String   @id @db.VarChar(32)
+  name        String   @db.VarChar(120)
+  nameHindi   String?  @map("name_hindi") @db.VarChar(120)
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  categories categories[]
+
+  @@map("study_goals")
+}
+
+model users {
+  id                       String    @id @default(uuid()) @db.Uuid
+  name                     String    @db.VarChar(100)
+  email                    String    @unique @db.VarChar(255)
+  passwordHash             String    @map("password_hash") @db.VarChar(255)
+  avatar                   String?   @db.VarChar(500)
+  role                     String    @default("user") @db.VarChar(20)
+  isActive                 Boolean   @default(true) @map("is_active")
+  totalScore               Int       @default(0) @map("total_score")
+  currentStreak            Int       @default(0) @map("current_streak")
+  bestStreak               Int       @default(0) @map("best_streak")
+  lastPlayedAt             DateTime? @map("last_played_at") @db.Timestamp(6)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt                DateTime  @default(now()) @map("updated_at") @db.Timestamp(6)
+  gems                     Int       @default(0)
+  lastDailyRewardClaimDate DateTime? @map("last_daily_reward_claim_date") @db.Date
+
+  @@map("users")
+}
+
+model categories {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String   @db.VarChar(100)
+  nameHindi     String?  @map("name_hindi") @db.VarChar(100)
+  description   String?
+  icon          String?  @db.VarChar(100)
+  color         String?  @db.VarChar(20)
+  isActive      Boolean  @default(true) @map("is_active")
+  questionCount Int      @default(0) @map("question_count")
+  sortOrder     Int      @default(0) @map("sort_order")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  goalSlug      String   @default("general") @map("goal_slug") @db.VarChar(32)
+
+  studyGoal study_goals @relation(fields: [goalSlug], references: [slug])
+
+  @@map("categories")
+}
+
+model questions {
+  id            String   @id @default(uuid()) @db.Uuid
+  categoryId    String?  @map("category_id") @db.Uuid
+  question      String
+  optionA       String   @map("option_a") @db.VarChar(500)
+  optionB       String   @map("option_b") @db.VarChar(500)
+  optionC       String   @map("option_c") @db.VarChar(500)
+  optionD       String   @map("option_d") @db.VarChar(500)
+  correctOption String   @map("correct_option") @db.Char(1)
+  explanation   String?
+  difficulty    String   @default("medium") @db.VarChar(10)
+  language      String   @default("en") @db.VarChar(10)
+  source        String   @default("ai") @db.VarChar(20)
+  isActive      Boolean  @default(true) @map("is_active")
+  playCount     Int      @default(0) @map("play_count")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  @@index([categoryId], map: "idx_questions_category")
+  @@index([difficulty], map: "idx_questions_difficulty")
+  @@index([isActive], map: "idx_questions_active")
+  @@map("questions")
+}
+
+model quiz_sessions {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String?   @map("user_id") @db.Uuid
+  categoryId         String?   @map("category_id") @db.Uuid
+  totalQuestions     Int       @map("total_questions")
+  correctAnswers     Int       @default(0) @map("correct_answers")
+  score              Int       @default(0)
+  timeTakenSeconds   Int       @default(0) @map("time_taken_seconds")
+  isDailyChallenge   Boolean   @default(false) @map("is_daily_challenge")
+  completedAt        DateTime  @default(now()) @map("completed_at") @db.Timestamp(6)
+  isPracticeReview   Boolean   @default(false) @map("is_practice_review")
+
+  @@index([userId], map: "idx_sessions_user")
+  @@index([isDailyChallenge, completedAt], map: "idx_sessions_daily")
+  @@map("quiz_sessions")
+}
+
+model leaderboard {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  totalScore   Int      @default(0) @map("total_score")
+  totalQuizzes Int      @default(0) @map("total_quizzes")
+  avgScore     Decimal  @default(0) @map("avg_score") @db.Decimal(5, 2)
+  rank         Int?
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamp(6)
+
+  @@index([totalScore(sort: Desc)], map: "idx_leaderboard_score")
+  @@map("leaderboard")
+}
+
+model refresh_tokens {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String   @unique @db.VarChar(500)
+  expiresAt DateTime @map("expires_at") @db.Timestamp(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  @@index([token], map: "idx_refresh_tokens_token")
+  @@map("refresh_tokens")
+}
+
+model anonymous_quiz_usage {
+  deviceId         String   @id @map("device_id") @db.VarChar(200)
+  completedQuizzes Int      @default(0) @map("completed_quizzes")
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamp(6)
+
+  @@map("anonymous_quiz_usage")
+}
+
+model user_fcm_tokens {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String
+  platform  String   @default("other") @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([userId, token], map: "user_fcm_tokens_user_id_token_key")
+  @@index([userId], map: "idx_user_fcm_tokens_user_id")
+  @@map("user_fcm_tokens")
+}
+
+model app_remote_config {
+  id                       Int      @id @default(1) @db.SmallInt
+  adsEnabled               Boolean  @default(true) @map("ads_enabled")
+  admobBannerUnitId        String   @default("") @map("admob_banner_unit_id")
+  admobRewardedUnitId      String   @default("") @map("admob_rewarded_unit_id")
+  admobInterstitialUnitId  String   @default("") @map("admob_interstitial_unit_id")
+  defaultFcmTopic          String   @default("quizwala_general") @map("default_fcm_topic")
+  updatedAt                DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("app_remote_config")
+}
+
+model friend_quiz_challenges {
+  id                   String    @id @default(uuid()) @db.Uuid
+  inviteCode           String    @unique @map("invite_code") @db.VarChar(10)
+  creatorId            String    @map("creator_id") @db.Uuid
+  opponentId           String?   @map("opponent_id") @db.Uuid
+  categoryId           String    @map("category_id") @db.Uuid
+  difficulty           String    @default("medium") @map("difficulty") @db.VarChar(10)
+  questionIds          Unsupported("uuid[]") @map("question_ids")
+  creatorScore         Int?      @map("creator_score")
+  creatorCorrect       Int?      @map("creator_correct")
+  creatorSubmittedAt   DateTime? @map("creator_submitted_at") @db.Timestamptz(6)
+  opponentScore        Int?      @map("opponent_score")
+  opponentCorrect      Int?      @map("opponent_correct")
+  opponentSubmittedAt  DateTime? @map("opponent_submitted_at") @db.Timestamptz(6)
+  expiresAt            DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([inviteCode], map: "idx_fqc_code")
+  @@index([creatorId], map: "idx_fqc_creator")
+  @@index([expiresAt], map: "idx_fqc_expires")
+  @@map("friend_quiz_challenges")
+}
+
+model user_question_mistakes {
+  userId      String   @map("user_id") @db.Uuid
+  questionId  String   @map("question_id") @db.Uuid
+  categoryId  String   @map("category_id") @db.Uuid
+  wrongCount  Int      @default(1) @map("wrong_count")
+  lastWrongAt DateTime @default(now()) @map("last_wrong_at") @db.Timestamptz(6)
+
+  @@id([userId, questionId])
+  @@index([userId, categoryId], map: "idx_uqm_user_category")
+  @@index([userId, lastWrongAt(sort: Desc)], map: "idx_uqm_user_last")
+  @@map("user_question_mistakes")
+}
+
+model live_battle_sessions {
+  id                   String    @id @default(uuid()) @db.Uuid
+  roomId               String    @map("room_id")
+  categoryId           String    @map("category_id") @db.Uuid
+  mode                 String    @db.VarChar(20)
+  playerAId            String    @map("player_a_id") @db.Uuid
+  playerBId            String    @map("player_b_id") @db.Uuid
+  winnerUserId         String?   @map("winner_user_id") @db.Uuid
+  scoreA               Int       @map("score_a")
+  scoreB               Int       @map("score_b")
+  questionIds          Unsupported("uuid[]") @map("question_ids")
+  endedByDisconnect    Boolean   @default(false) @map("ended_by_disconnect")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt(sort: Desc)], map: "idx_live_battle_created")
+  @@map("live_battle_sessions")
+}
+
+model user_quest_claims {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  questId     String   @map("quest_id") @db.VarChar(64)
+  periodKey   String   @map("period_key") @db.VarChar(48)
+  gemsGranted Int      @default(0) @map("gems_granted")
+  xpGranted   Int      @default(0) @map("xp_granted")
+  claimedAt   DateTime @default(now()) @map("claimed_at") @db.Timestamptz(6)
+
+  @@unique([userId, questId, periodKey], map: "user_quest_claims_user_id_quest_id_period_key_key")
+  @@index([userId, claimedAt(sort: Desc)], map: "idx_user_quest_claims_user")
+  @@map("user_quest_claims")
+}

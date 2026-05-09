@@ -3,7 +3,8 @@ import { AuthenticatedRequest } from '../../types';
 import { categoriesService } from './categories.service';
 
 export async function listAll(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const items = await categoriesService.getAllActive();
+  const goal = typeof req.query.goal === 'string' ? req.query.goal : undefined;
+  const items = await categoriesService.getAllActive(goal);
   res.json(items);
 }
 
@@ -22,6 +23,7 @@ export async function create(req: AuthenticatedRequest, res: Response): Promise<
     icon: body.icon as string | undefined,
     color: body.color as string | undefined,
     sortOrder: body.sortOrder as number | undefined,
+    goalSlug: typeof body.goalSlug === 'string' ? body.goalSlug : undefined,
   });
   res.status(201).json(cat);
 }
@@ -36,6 +38,7 @@ export async function update(req: AuthenticatedRequest, res: Response): Promise<
     icon: body.icon as string | undefined,
     color: body.color as string | undefined,
     sortOrder: body.sortOrder as number | undefined,
+    goalSlug: typeof body.goalSlug === 'string' ? body.goalSlug : undefined,
   });
   res.json(cat);
 }

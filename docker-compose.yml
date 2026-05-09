@@ -13,6 +13,7 @@ services:
     volumes:
       - ./src:/app/src
       - ./database:/app/database
+      - ./data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,7 +31,7 @@ services:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
     ports:
-      - "5432:5432"
+      - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/migrations:/docker-entrypoint-initdb.d
@@ -45,13 +46,13 @@ services:
   redis:
     image: redis:7-alpine
     container_name: quizwala-redis
-    command: redis-server --requirepass ${REDIS_PASSWORD:-quizwala_redis_2024}
+    command: redis-server
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-quizwala_redis_2024}", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
