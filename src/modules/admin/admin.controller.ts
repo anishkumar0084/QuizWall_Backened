@@ -5,6 +5,7 @@ import { AuthenticatedRequest } from '../../types';
 import { success } from '../../utils/response.util';
 import { remoteConfigService } from '../config/remote-config.service';
 import * as fcmAdmin from '../notifications/fcm-admin.service';
+import { aiQuotaService } from '../ai/ai-quota.service';
 import { quizService } from '../quiz/quiz.service';
 import { adminService } from './admin.service';
 
@@ -21,6 +22,25 @@ export async function listCategories(req: AuthenticatedRequest, res: Response): 
 export async function listStudyGoals(_req: AuthenticatedRequest, res: Response): Promise<void> {
   const data = await adminService.listStudyGoals();
   success(res, data);
+}
+
+export async function createStudyGoal(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const b = req.body as Record<string, unknown>;
+  const sortOrder =
+    typeof b.sortOrder === 'number'
+      ? b.sortOrder
+      : typeof b.sortOrder === 'string'
+        ? parseInt(b.sortOrder, 10)
+        : undefined;
+  const data = await adminService.createStudyGoal({
+    slug: String(b.slug ?? ''),
+    name: String(b.name ?? ''),
+    nameHindi: b.nameHindi === null ? null : typeof b.nameHindi === 'string' ? b.nameHindi : undefined,
+    description:
+      b.description === null ? null : typeof b.description === 'string' ? b.description : undefined,
+    sortOrder: Number.isFinite(sortOrder) ? sortOrder : undefined,
+  });
+  success(res, data, 'Created', 201);
 }
 
 export async function patchStudyGoal(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -87,6 +107,7 @@ export async function generateQuestions(req: AuthenticatedRequest, res: Response
     difficulty: string;
     language?: 'en' | 'hi';
   };
+  await aiQuotaService.consumeAdminGenerationSlot(req.user!.userId);
   const data = await adminService.generateAIQuestions(
     categoryId,
     count || 10,
@@ -105,8 +126,55 @@ export async function listQuestions(req: AuthenticatedRequest, res: Response): P
   const page = Math.max(1, parseInt(String(req.query.page || '1'), 10));
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '20'), 10)));
   const difficulty = req.query.difficulty ? String(req.query.difficulty) : undefined;
-  const data = await adminService.getQuestions(categoryId, page, limit, difficulty);
+  const statusRaw = String(req.query.status || 'all');
+  const status =
+    statusRaw === 'active' || statusRaw === 'inactive' ? statusRaw : ('all' as const);
+  const data = await adminService.getQuestions(categoryId, page, limit, difficulty, status);
   success(res, data);
+}
+
+export async function createQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const b = req.body as Record<string, unknown>;
+  const data = await adminService.createQuestion({
+    categoryId: String(b.categoryId ?? ''),
+    question: String(b.question ?? ''),
+    optionA: String(b.optionA ?? ''),
+    optionB: String(b.optionB ?? ''),
+    optionC: String(b.optionC ?? ''),
+    optionD: String(b.optionD ?? ''),
+    correctOption: String(b.correctOption ?? ''),
+    difficulty: typeof b.difficulty === 'string' ? b.difficulty : undefined,
+    language: typeof b.language === 'string' ? b.language : undefined,
+    explanation: typeof b.explanation === 'string' ? b.explanation : null,
+  });
+  success(res, data, 'Created', 201);
+}
+
+export async function updateQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const b = req.body as Record<string, unknown>;
+  const data = await adminService.updateQuestion(String(req.params.id), {
+    categoryId: typeof b.categoryId === 'string' ? b.categoryId : undefined,
+    question: typeof b.question === 'string' ? b.question : undefined,
+    optionA: typeof b.optionA === 'string' ? b.optionA : undefined,
+    optionB: typeof b.optionB === 'string' ? b.optionB : undefined,
+    optionC: typeof b.optionC === 'string' ? b.optionC : undefined,
+    optionD: typeof b.optionD === 'string' ? b.optionD : undefined,
+    correctOption: typeof b.correctOption === 'string' ? b.correctOption : undefined,
+    difficulty: typeof b.difficulty === 'string' ? b.difficulty : undefined,
+    language: typeof b.language === 'string' ? b.language : undefined,
+    explanation:
+      b.explanation === null
+        ? null
+        : typeof b.explanation === 'string'
+          ? b.explanation
+          : undefined,
+  });
+  success(res, data, 'Updated');
+}
+
+export async function restoreQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const data = await adminService.restoreQuestion(String(req.params.id));
+  success(res, data, 'Restored');
 }
 
 export async function removeQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -122,35 +190,60 @@ export async function warmDailyChallenge(_req: AuthenticatedRequest, res: Respon
 
 export async function getRemoteSettings(_req: AuthenticatedRequest, res: Response): Promise<void> {
   const row = await remoteConfigService.getRow();
-  success(res, {
-    adsEnabled: row.ads_enabled,
-    bannerUnitId: row.admob_banner_unit_id,
-    rewardedUnitId: row.admob_rewarded_unit_id,
-    interstitialUnitId: row.admob_interstitial_unit_id,
-    defaultFcmTopic: row.default_fcm_topic,
-  });
+  success(res, remoteConfigService.toAdminDto(row));
 }
 
 export async function putRemoteSettings(req: AuthenticatedRequest, res: Response): Promise<void> {
   const b = req.body as Record<string, unknown>;
   const patch: Parameters<typeof remoteConfigService.update>[0] = {};
   if (typeof b.adsEnabled === 'boolean') patch.adsEnabled = b.adsEnabled;
+  if (typeof b.bannerAdsEnabled === 'boolean') patch.bannerAdsEnabled = b.bannerAdsEnabled;
+  if (typeof b.interstitialAdsEnabled === 'boolean') patch.interstitialAdsEnabled = b.interstitialAdsEnabled;
+  if (typeof b.rewardedAdsEnabled === 'boolean') patch.rewardedAdsEnabled = b.rewardedAdsEnabled;
   if (typeof b.bannerUnitId === 'string') patch.bannerUnitId = b.bannerUnitId;
   if (typeof b.rewardedUnitId === 'string') patch.rewardedUnitId = b.rewardedUnitId;
   if (typeof b.interstitialUnitId === 'string') patch.interstitialUnitId = b.interstitialUnitId;
+  if (typeof b.interstitialEveryNQuizzes === 'number') patch.interstitialEveryNQuizzes = b.interstitialEveryNQuizzes;
+  if (typeof b.premiumSubscriptionEnabled === 'boolean') patch.premiumSubscriptionEnabled = b.premiumSubscriptionEnabled;
+  if (typeof b.globalSearchEnabled === 'boolean') patch.globalSearchEnabled = b.globalSearchEnabled;
+  if (typeof b.battleEnabled === 'boolean') patch.battleEnabled = b.battleEnabled;
+  if (typeof b.friendChallengesEnabled === 'boolean') patch.friendChallengesEnabled = b.friendChallengesEnabled;
+  if (typeof b.questsEnabled === 'boolean') patch.questsEnabled = b.questsEnabled;
+  if (typeof b.shopEnabled === 'boolean') patch.shopEnabled = b.shopEnabled;
+  if (typeof b.maintenanceMode === 'boolean') patch.maintenanceMode = b.maintenanceMode;
+  if (typeof b.maintenanceMessage === 'string') patch.maintenanceMessage = b.maintenanceMessage;
+  if (typeof b.minAppVersionAndroid === 'string') patch.minAppVersionAndroid = b.minAppVersionAndroid.trim();
+  if (typeof b.minAppVersionIos === 'string') patch.minAppVersionIos = b.minAppVersionIos.trim();
+  if (typeof b.forceUpdateUrl === 'string') patch.forceUpdateUrl = b.forceUpdateUrl.trim();
+  if (typeof b.dailyRewardGems === 'number') patch.dailyRewardGems = b.dailyRewardGems;
+  if (typeof b.rewardedAdGems === 'number') patch.rewardedAdGems = b.rewardedAdGems;
+  if (typeof b.rewardedAdMaxPerDay === 'number') patch.rewardedAdMaxPerDay = b.rewardedAdMaxPerDay;
+  if (typeof b.livesMax === 'number') patch.livesMax = b.livesMax;
+  if (typeof b.lifeRefillMinutes === 'number') patch.lifeRefillMinutes = b.lifeRefillMinutes;
+  if (typeof b.anonymousQuizLimit === 'number') patch.anonymousQuizLimit = b.anonymousQuizLimit;
+  if (typeof b.announcementEnabled === 'boolean') patch.announcementEnabled = b.announcementEnabled;
+  if (typeof b.announcementTitle === 'string') patch.announcementTitle = b.announcementTitle;
+  if (typeof b.announcementBody === 'string') patch.announcementBody = b.announcementBody;
+  if (typeof b.announcementRoute === 'string') patch.announcementRoute = b.announcementRoute.trim();
   if (typeof b.defaultFcmTopic === 'string') patch.defaultFcmTopic = b.defaultFcmTopic.trim();
+  if (typeof b.razorpayEnabled === 'boolean') patch.razorpayEnabled = b.razorpayEnabled;
+  if (typeof b.razorpayKeyId === 'string') patch.razorpayKeyId = b.razorpayKeyId.trim();
+  if (typeof b.razorpayKeySecret === 'string') patch.razorpayKeySecret = b.razorpayKeySecret;
+  if (typeof b.razorpayWebhookSecret === 'string') patch.razorpayWebhookSecret = b.razorpayWebhookSecret;
+  if (typeof b.checkoutBaseUrl === 'string') patch.checkoutBaseUrl = b.checkoutBaseUrl.trim();
+  if (typeof b.googlePlayIapEnabled === 'boolean') patch.googlePlayIapEnabled = b.googlePlayIapEnabled;
+  if (typeof b.appleIapEnabled === 'boolean') patch.appleIapEnabled = b.appleIapEnabled;
+  if (typeof b.paymentsTestMode === 'boolean') patch.paymentsTestMode = b.paymentsTestMode;
+  if (typeof b.revenuecatEnabled === 'boolean') patch.revenuecatEnabled = b.revenuecatEnabled;
+  if (typeof b.revenuecatApiKeyAndroid === 'string') patch.revenuecatApiKeyAndroid = b.revenuecatApiKeyAndroid.trim();
+  if (typeof b.revenuecatApiKeyIos === 'string') patch.revenuecatApiKeyIos = b.revenuecatApiKeyIos.trim();
+  if (typeof b.revenuecatEntitlementId === 'string') patch.revenuecatEntitlementId = b.revenuecatEntitlementId.trim();
+  if (Array.isArray(b.gemPacks)) patch.gemPacksJson = b.gemPacks as NonNullable<typeof patch.gemPacksJson>;
+  if (Array.isArray(b.subscriptionPlans)) {
+    patch.subscriptionPlansJson = b.subscriptionPlans as NonNullable<typeof patch.subscriptionPlansJson>;
+  }
   const row = await remoteConfigService.update(patch);
-  success(
-    res,
-    {
-      adsEnabled: row.ads_enabled,
-      bannerUnitId: row.admob_banner_unit_id,
-      rewardedUnitId: row.admob_rewarded_unit_id,
-      interstitialUnitId: row.admob_interstitial_unit_id,
-      defaultFcmTopic: row.default_fcm_topic,
-    },
-    'Settings saved'
-  );
+  success(res, remoteConfigService.toAdminDto(row), 'Settings saved');
 }
 
 export async function postFirebaseCredentials(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -206,4 +299,16 @@ export async function postBroadcastNotification(req: AuthenticatedRequest, res: 
   }
   const messageId = await fcmAdmin.sendTopicNotification(topicName, title.trim(), body.trim(), data);
   success(res, { messageId, topic: topicName }, 'Notification sent');
+}
+
+export async function getSuspiciousLogs(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const page = Math.max(1, parseInt(String(req.query.page || '1'), 10));
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '20'), 10)));
+  const data = await adminService.getSuspiciousLogs(page, limit);
+  success(res, data);
+}
+
+export async function autonomousSync(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const result = await adminService.autonomousSync();
+  success(res, result, 'Autonomous admin sync completed');
 }

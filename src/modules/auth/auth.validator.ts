@@ -15,3 +15,16 @@ export const googleAuthValidator = [
   body('deviceId').optional().isString(),
   body('targetExam').optional().isString().trim().isLength({ min: 1, max: 32 }),
 ];
+
+export const forgotPasswordValidator = [body('email').isEmail().normalizeEmail()];
+
+export const verifyOtpValidator = [
+  body('email').isEmail().normalizeEmail(),
+  body('otp').trim().isLength({ min: 4, max: 8 }),
+];
+
+export const resetPasswordValidator = [
+  body('email').isEmail().normalizeEmail(),
+  body('otp').trim().isLength({ min: 4, max: 8 }),
+  body('newPassword').isLength({ min: 6, max: 128 }),
+];

@@ -23,3 +23,22 @@ export const updateProfileValidator = [
     return true;
   }),
 ];
+
+const SHOP_ITEM_IDS = [
+  'lives_refill',
+  'fifty_fifty',
+  'time_freeze',
+  'xp_booster',
+  'streak_shield',
+] as const;
+
+export const shopPurchaseValidator = [
+  body('itemId').trim().notEmpty().isIn([...SHOP_ITEM_IDS]),
+];
+
+export const shopConsumeValidator = [
+  body('itemId')
+    .trim()
+    .notEmpty()
+    .isIn(['fifty_fifty', 'time_freeze', 'xp_booster', 'streak_shield']),
+];

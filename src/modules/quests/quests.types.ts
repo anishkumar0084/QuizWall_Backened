@@ -12,7 +12,12 @@ export interface QuestDefinition {
   target: number;
   rewardXp: number;
   rewardGems: number;
+  condition?: {
+    metric: string;
+    categoryId?: string;
+  };
 }
+
 
 export interface QuestProgressDto {
   id: string;

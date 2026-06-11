@@ -41,6 +41,13 @@ model users {
   updatedAt                DateTime  @default(now()) @map("updated_at") @db.Timestamp(6)
   gems                     Int       @default(0)
   lastDailyRewardClaimDate DateTime? @map("last_daily_reward_claim_date") @db.Date
+  purchaseIntentScore      Int       @default(0) @map("purchase_intent_score")
+  adTier                   String    @default("low_ads") @map("ad_tier") @db.VarChar(20)
+  lastNudgeAt              DateTime? @map("last_nudge_at") @db.Timestamptz
+  premiumClickCount        Int       @default(0) @map("premium_click_count")
+  weeklyWinsGold           Int       @default(0) @map("weekly_wins_gold")
+  weeklyWinsSilver         Int       @default(0) @map("weekly_wins_silver")
+  weeklyWinsBronze         Int       @default(0) @map("weekly_wins_bronze")
 
   @@map("users")
 }
@@ -97,6 +104,7 @@ model quiz_sessions {
   isDailyChallenge   Boolean   @default(false) @map("is_daily_challenge")
   completedAt        DateTime  @default(now()) @map("completed_at") @db.Timestamp(6)
   isPracticeReview   Boolean   @default(false) @map("is_practice_review")
+  questionIds        Unsupported("uuid[]") @map("question_ids")
 
   @@index([userId], map: "idx_sessions_user")
   @@index([isDailyChallenge, completedAt], map: "idx_sessions_daily")
@@ -227,3 +235,12 @@ model user_quest_claims {
   @@index([userId, claimedAt(sort: Desc)], map: "idx_user_quest_claims_user")
   @@map("user_quest_claims")
 }
+
+model gamification_reset_logs {
+  id            String   @id @db.VarChar(50)
+  lastRunAt     DateTime @map("last_run_at") @db.Timestamptz
+  lastPeriodKey String   @map("last_period_key") @db.VarChar(50)
+
+  @@map("gamification_reset_logs")
+}
+

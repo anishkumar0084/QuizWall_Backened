@@ -1,10 +1,13 @@
 import { config } from '../../config/env';
-import { query } from '../../config/database';
+import { query, pool } from '../../config/database';
+import { logger } from '../../config/logger';
 import { HttpError } from '../../utils/httpError';
 import { normalizeStudyGoalSlug } from '../../utils/studyGoal.util';
 import { comparePassword, hashPassword } from '../../utils/hash.util';
 import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from '../../utils/jwt.util';
 import { OAuth2Client } from 'google-auth-library';
+import { randomInt } from 'crypto';
+import { sendPasswordResetOtp } from '../../services/password-reset-email.service';
 
 const googleOAuthClient = new OAuth2Client(config.GOOGLE_OAUTH_CLIENT_ID);
 
@@ -31,38 +34,53 @@ export class AuthService {
     if (existing.rows.length > 0) {
       throw new HttpError(409, 'Email already registered');
     }
+    
     const goalSlug = await normalizeStudyGoalSlug(targetExam);
     const passwordHash = await hashPassword(password);
-    const ins = await query(
-      `INSERT INTO users (name, email, password_hash, target_exam)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, name, email, avatar, role, is_active, total_score, current_streak, created_at, target_exam`,
-      [name, email, passwordHash, goalSlug]
-    );
-    const userRow = ins.rows[0] as Record<string, unknown>;
-    const userId = userRow.id as string;
+    
+    // Use transaction to ensure atomicity
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      
+      const ins = await client.query(
+        `INSERT INTO users (name, email, password_hash, target_exam)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, name, email, avatar, role, is_active, total_score, current_streak, created_at, target_exam`,
+        [name, email, passwordHash, goalSlug]
+      );
+      const userRow = ins.rows[0] as Record<string, unknown>;
+      const userId = userRow.id as string;
 
-    await query(
-      `INSERT INTO leaderboard (user_id, total_score, total_quizzes, avg_score, rank)
-       VALUES ($1, 0, 0, 0, NULL)`,
-      [userId]
-    );
+      await client.query(
+        `INSERT INTO leaderboard (user_id, total_score, total_quizzes, avg_score, rank)
+         VALUES ($1, 0, 0, 0, NULL)`,
+        [userId]
+      );
 
-    const accessToken = generateAccessToken(userId, email, 'user');
-    const refreshToken = generateRefreshToken(userId);
-    const exp = new Date();
-    exp.setDate(exp.getDate() + 30);
-    await query(`INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES ($1, $2, $3)`, [
-      userId,
-      refreshToken,
-      exp,
-    ]);
+      const accessToken = generateAccessToken(userId, email, 'user');
+      const refreshToken = generateRefreshToken(userId);
+      const exp = new Date();
+      exp.setDate(exp.getDate() + 30);
+      
+      await client.query(
+        `INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES ($1, $2, $3)`,
+        [userId, refreshToken, exp]
+      );
 
-    return {
-      user: rowToUser(userRow),
-      accessToken,
-      refreshToken,
-    };
+      await client.query('COMMIT');
+      
+      return {
+        user: rowToUser(userRow),
+        accessToken,
+        refreshToken,
+      };
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   async login(email: string, password: string) {
@@ -191,7 +209,9 @@ export class AuthService {
         refreshToken,
       };
     } catch (e) {
-      console.error(e);
+      logger.error('Google OAuth verification failed', { 
+        error: e instanceof Error ? e.message : String(e) 
+      });
       if (e instanceof HttpError) throw e;
       throw new HttpError(401, 'Invalid Google ID token');
     }
@@ -238,6 +258,125 @@ export class AuthService {
       throw new HttpError(404, 'User not found');
     }
     return rowToUser(r.rows[0] as Record<string, unknown>);
+  }
+
+  private normalizeEmail(email: string): string {
+    return email.trim().toLowerCase();
+  }
+
+  private async getOtpRow(email: string) {
+    const r = await query(
+      `SELECT email, otp_hash, expires_at, verified_at, attempts
+       FROM password_reset_otps WHERE email = $1`,
+      [email]
+    );
+    if (r.rows.length === 0) {
+      return null;
+    }
+    return r.rows[0] as {
+      email: string;
+      otp_hash: string;
+      expires_at: Date;
+      verified_at: Date | null;
+      attempts: number;
+    };
+  }
+
+  /** Always succeeds from the client perspective (no email enumeration). */
+  async sendForgotPasswordOtp(email: string): Promise<void> {
+    const normalized = this.normalizeEmail(email);
+    const user = await query(`SELECT id, is_active FROM users WHERE email = $1`, [normalized]);
+    if (user.rows.length === 0) {
+      return;
+    }
+    const row = user.rows[0] as { is_active: boolean };
+    if (!row.is_active) {
+      return;
+    }
+
+    const otp = String(randomInt(1000, 10000));
+    const otpHash = await hashPassword(otp);
+    const expiresAt = new Date(Date.now() + config.PASSWORD_RESET_OTP_TTL_MS);
+
+    await query(
+      `INSERT INTO password_reset_otps (email, otp_hash, expires_at, verified_at, attempts)
+       VALUES ($1, $2, $3, NULL, 0)
+       ON CONFLICT (email) DO UPDATE SET
+         otp_hash = EXCLUDED.otp_hash,
+         expires_at = EXCLUDED.expires_at,
+         verified_at = NULL,
+         attempts = 0,
+         created_at = NOW()`,
+      [normalized, otpHash, expiresAt]
+    );
+
+    await sendPasswordResetOtp(normalized, otp);
+  }
+
+  async verifyForgotPasswordOtp(email: string, otp: string): Promise<void> {
+    const normalized = this.normalizeEmail(email);
+    const row = await this.getOtpRow(normalized);
+    if (!row) {
+      throw new HttpError(400, 'Invalid or expired OTP');
+    }
+    if (new Date(row.expires_at) < new Date()) {
+      await query(`DELETE FROM password_reset_otps WHERE email = $1`, [normalized]);
+      throw new HttpError(400, 'Invalid or expired OTP');
+    }
+    if (row.attempts >= config.PASSWORD_RESET_MAX_ATTEMPTS) {
+      throw new HttpError(429, 'Too many attempts. Request a new OTP.');
+    }
+
+    const ok = await comparePassword(otp.trim(), row.otp_hash);
+    if (!ok) {
+      await query(
+        `UPDATE password_reset_otps SET attempts = attempts + 1 WHERE email = $1`,
+        [normalized]
+      );
+      throw new HttpError(400, 'Invalid or expired OTP');
+    }
+
+    await query(
+      `UPDATE password_reset_otps SET verified_at = NOW(), attempts = 0 WHERE email = $1`,
+      [normalized]
+    );
+  }
+
+  async resetPasswordWithOtp(email: string, otp: string, newPassword: string): Promise<void> {
+    const normalized = this.normalizeEmail(email);
+    const row = await this.getOtpRow(normalized);
+    if (!row || !row.verified_at) {
+      throw new HttpError(400, 'Verify OTP before resetting password');
+    }
+    if (new Date(row.expires_at) < new Date()) {
+      await query(`DELETE FROM password_reset_otps WHERE email = $1`, [normalized]);
+      throw new HttpError(400, 'Invalid or expired OTP');
+    }
+    const verifiedAt = new Date(row.verified_at);
+    if (Date.now() - verifiedAt.getTime() > config.PASSWORD_RESET_VERIFY_WINDOW_MS) {
+      await query(`DELETE FROM password_reset_otps WHERE email = $1`, [normalized]);
+      throw new HttpError(400, 'OTP verification expired. Request a new code.');
+    }
+
+    const ok = await comparePassword(otp.trim(), row.otp_hash);
+    if (!ok) {
+      throw new HttpError(400, 'Invalid or expired OTP');
+    }
+
+    const user = await query(`SELECT id FROM users WHERE email = $1`, [normalized]);
+    if (user.rows.length === 0) {
+      throw new HttpError(404, 'User not found');
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+    await query(`UPDATE users SET password_hash = $1, updated_at = NOW() WHERE email = $2`, [
+      passwordHash,
+      normalized,
+    ]);
+    await query(`DELETE FROM password_reset_otps WHERE email = $1`, [normalized]);
+    await query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [
+      (user.rows[0] as { id: string }).id,
+    ]);
   }
 }
 

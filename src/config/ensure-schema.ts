@@ -42,6 +42,108 @@ export async function ensureOptionalTables(): Promise<void> {
   logger.info('Schema guard: app_remote_config ready');
 
   await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS banner_ads_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS interstitial_ads_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS rewarded_ads_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS interstitial_every_n_quizzes INTEGER NOT NULL DEFAULT 3;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS premium_subscription_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS global_search_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS battle_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS friend_challenges_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS quests_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS shop_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS maintenance_mode BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS maintenance_message TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS min_app_version_android TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS min_app_version_ios TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS force_update_url TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS daily_reward_gems INTEGER NOT NULL DEFAULT 5;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS rewarded_ad_gems INTEGER NOT NULL DEFAULT 3;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS rewarded_ad_max_per_day INTEGER NOT NULL DEFAULT 8;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS lives_max INTEGER NOT NULL DEFAULT 5;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS life_refill_minutes INTEGER NOT NULL DEFAULT 30;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS anonymous_quiz_limit INTEGER NOT NULL DEFAULT 3;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS announcement_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS announcement_title TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS announcement_body TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS announcement_route TEXT NOT NULL DEFAULT '';
+  `);
+  logger.info('Schema guard: app_remote_config extended columns ready');
+
+  await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_questions_category_difficulty_active
     ON questions (category_id, difficulty, is_active)
     WHERE is_active = true;
@@ -117,6 +219,16 @@ export async function ensureOptionalTables(): Promise<void> {
       ADD COLUMN IF NOT EXISTS last_daily_reward_claim_date DATE;
   `);
   logger.info('Schema guard: users.gems + last_daily_reward_claim_date ready');
+
+  await pool.query(`
+    ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS rewarded_ad_claims_utc_date DATE;
+  `);
+  await pool.query(`
+    ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS rewarded_ad_claims_count INTEGER NOT NULL DEFAULT 0;
+  `);
+  logger.info('Schema guard: users.rewarded_ad_claims_* ready');
 
   await pool.query(`
     ALTER TABLE users
@@ -200,7 +312,12 @@ export async function ensureOptionalTables(): Promise<void> {
       ('jee', 'JEE (Main & Advanced)', 'जेईई', 'Engineering entrance preparation.', 20, TRUE),
       ('ssc', 'SSC / Government exams', 'एसएससी', 'Staff Selection and related exams.', 30, TRUE),
       ('upsc', 'UPSC / Civil Services', 'यूपीएससी', 'Union and state civil services.', 40, TRUE),
-      ('placement', 'Campus placement & aptitude', 'प्लेसमेंट', 'Aptitude and interview prep.', 50, TRUE)
+      ('placement', 'Campus placement & aptitude', 'प्लेसमेंट', 'Aptitude and interview prep.', 50, TRUE),
+      ('sat', 'SAT Prep', NULL, 'Scholastic Assessment Test preparation for college admission.', 60, TRUE),
+      ('gre', 'GRE Prep', NULL, 'Graduate Record Examinations preparation for graduate school.', 70, TRUE),
+      ('ielts', 'IELTS Prep', NULL, 'International English Language Testing System prep.', 80, TRUE),
+      ('toefl', 'TOEFL Prep', NULL, 'Test of English as a Foreign Language preparation.', 90, TRUE),
+      ('gmat', 'GMAT Prep', NULL, 'Graduate Management Admission Test preparation.', 100, TRUE)
     ON CONFLICT (slug) DO NOTHING;
   `);
   await pool.query(`
@@ -233,4 +350,141 @@ export async function ensureOptionalTables(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_user_quest_claims_user ON user_quest_claims (user_id, claimed_at DESC);
   `);
   logger.info('Schema guard: user_quest_claims ready');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_reset_otps (
+      email VARCHAR(255) PRIMARY KEY,
+      otp_hash VARCHAR(255) NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      verified_at TIMESTAMPTZ,
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_password_reset_otps_expires ON password_reset_otps (expires_at);
+  `);
+  logger.info('Schema guard: password_reset_otps ready');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_shop_inventory (
+      user_id UUID PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+      inv_fifty_fifty INTEGER NOT NULL DEFAULT 0 CHECK (inv_fifty_fifty >= 0),
+      inv_time_freeze INTEGER NOT NULL DEFAULT 0 CHECK (inv_time_freeze >= 0),
+      inv_xp_booster INTEGER NOT NULL DEFAULT 0 CHECK (inv_xp_booster >= 0),
+      inv_streak_shield INTEGER NOT NULL DEFAULT 0 CHECK (inv_streak_shield >= 0),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  logger.info('Schema guard: user_shop_inventory ready');
+
+  await pool.query(`
+    ALTER TABLE app_remote_config
+      ADD COLUMN IF NOT EXISTS razorpay_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS razorpay_key_id TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS razorpay_key_secret TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS razorpay_webhook_secret TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS checkout_base_url TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS google_play_iap_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS apple_iap_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS payments_test_mode BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS gem_packs_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS subscription_plans_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS revenuecat_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS revenuecat_api_key_android TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS revenuecat_api_key_ios TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS revenuecat_entitlement_id TEXT NOT NULL DEFAULT 'premium';
+  `);
+  logger.info('Schema guard: app_remote_config payment columns ready');
+
+  await pool.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  await pool.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_plan VARCHAR(32);
+  `);
+  await pool.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TIMESTAMPTZ;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      product_type VARCHAR(20) NOT NULL CHECK (product_type IN ('gem_pack', 'subscription')),
+      product_id VARCHAR(64) NOT NULL,
+      amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+      currency VARCHAR(3) NOT NULL DEFAULT 'INR',
+      razorpay_order_id VARCHAR(100),
+      status VARCHAR(20) NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'paid', 'failed')),
+      gems_granted INTEGER NOT NULL DEFAULT 0,
+      premium_plan VARCHAR(32),
+      premium_until TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      paid_at TIMESTAMPTZ
+    );
+  `);
+  logger.info('Schema guard: payment_orders ready');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS suspicious_activity_logs (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      activity_type VARCHAR(50) NOT NULL,
+      details JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  logger.info('Schema guard: suspicious_activity_logs ready');
+
+  // Seed QuizWala Bot user if not exists
+  await pool.query(`
+    INSERT INTO users (id, name, email, password_hash, target_exam, role, is_active)
+    VALUES ('00000000-0000-0000-0000-000000000000', 'QuizWala Bot', 'bot@quizwala.com', '$2b$10$dummyhashplaceholderforbotuserdontuseit', 'general', 'user', true)
+    ON CONFLICT (id) DO NOTHING;
+  `);
+  await pool.query(`
+    INSERT INTO leaderboard (user_id, total_score, total_quizzes, avg_score, rank)
+    VALUES ('00000000-0000-0000-0000-000000000000', 0, 0, 0, NULL)
+    ON CONFLICT (user_id) DO NOTHING;
+  `);
+  logger.info('Schema guard: QuizWala Bot user seeded');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS question_reports (
+      id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      question_id UUID NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+      user_id     UUID REFERENCES users(id) ON DELETE SET NULL,
+      reason      VARCHAR(100),
+      resolved    BOOLEAN NOT NULL DEFAULT false,
+      created_at  TIMESTAMP DEFAULT NOW()
+    );
+  `);
+  logger.info('Schema guard: question_reports table ready');
 }

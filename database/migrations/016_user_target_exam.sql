@@ -8,12 +8,4 @@ INSERT INTO study_goals (slug, name, name_hindi, description, sort_order, is_act
   ('placement', 'Campus placement & aptitude', 'प्लेसमेंट', 'Aptitude and interview prep.', 50, TRUE)
 ON CONFLICT (slug) DO NOTHING;
 
-ALTER TABLE users ADD COLUMN IF NOT EXISTS target_exam VARCHAR(32) NOT NULL DEFAULT 'general';
-
-DO $$
-BEGIN
-  ALTER TABLE users ADD CONSTRAINT fk_users_target_exam
-    FOREIGN KEY (target_exam) REFERENCES study_goals (slug);
-EXCEPTION
-  WHEN duplicate_object THEN NULL;
-END$$;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS target_exam VARCHAR(32) NOT NULL DEFAULT 'general'

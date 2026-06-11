@@ -2,6 +2,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { config } from '../../config/env';
 import { logger } from '../../config/logger';
 import { HttpError } from '../../utils/httpError';
+import { sanitizeQuestionContent } from '../../utils/sanitize.util';
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -41,15 +42,30 @@ function parseQuestions(raw: string): GeneratedQuestion[] {
   for (const item of parsed) {
     if (!item || typeof item !== 'object') continue;
     const o = item as Record<string, unknown>;
-    const q: GeneratedQuestion = {
+    
+    // Parse raw question data
+    const rawQuestion = {
       question: String(o.question ?? ''),
       option_a: String(o.option_a ?? o.optionA ?? ''),
       option_b: String(o.option_b ?? o.optionB ?? ''),
       option_c: String(o.option_c ?? o.optionC ?? ''),
       option_d: String(o.option_d ?? o.optionD ?? ''),
-      correct_option: String(o.correct_option ?? o.correctOption ?? 'A').toUpperCase() as 'A' | 'B' | 'C' | 'D',
       explanation: String(o.explanation ?? ''),
     };
+    
+    // Sanitize all text fields to prevent XSS and remove HTML
+    const sanitized = sanitizeQuestionContent(rawQuestion);
+    
+    const q: GeneratedQuestion = {
+      question: sanitized.question,
+      option_a: sanitized.option_a,
+      option_b: sanitized.option_b,
+      option_c: sanitized.option_c,
+      option_d: sanitized.option_d,
+      explanation: sanitized.explanation || '',
+      correct_option: String(o.correct_option ?? o.correctOption ?? 'A').toUpperCase() as 'A' | 'B' | 'C' | 'D',
+    };
+    
     if (!['A', 'B', 'C', 'D'].includes(q.correct_option)) {
       q.correct_option = 'A';
     }
@@ -133,6 +149,77 @@ Return ONLY a valid JSON array, no extra text, no markdown:
     } catch (e) {
       logger.error(`Gemini failed: ${e}`);
       throw new HttpError(502, 'Failed to generate questions');
+    }
+  }
+  async generateExplanation(
+    questionText: string,
+    options: string[],
+    correctOption: string
+  ): Promise<string> {
+    if (!config.GEMINI_API_KEY) {
+      throw new HttpError(503, 'AI service not configured (GEMINI_API_KEY)');
+    }
+    const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+
+    const prompt = `Provide a detailed step-by-step explanation for the following question.
+Question: "${questionText}"
+Options:
+A: ${options[0]}
+B: ${options[1]}
+C: ${options[2]}
+D: ${options[3]}
+Correct Option: ${correctOption}
+
+Your explanation should:
+1. Clearly state the correct option.
+2. Explain the core concept behind the question in simple terms.
+3. Break down the step-by-step logic or derivation to reach the correct answer.
+4. Explain why the other options are incorrect.
+
+Keep it detailed, engaging, and format it clearly with bullet points or paragraphs. Do not return any JSON or code blocks, just return the plain explanation text (Markdown is allowed).`;
+
+    try {
+      const text = await generateTextWithModelFallback(genAI, prompt);
+      return text.trim();
+    } catch (e) {
+      logger.error(`Gemini explanation generation failed: ${e}`);
+      throw new HttpError(502, 'Failed to generate explanation');
+    }
+  }
+
+  async generateNudgeMessage(
+    userName: string,
+    targetExam: string,
+    weakSubject: string | null,
+    streakCount: number,
+    isStreakAtRisk: boolean
+  ): Promise<string> {
+    if (!config.GEMINI_API_KEY) {
+      return `Hey ${userName}, upgrade to premium to boost your ${targetExam} prep!`;
+    }
+    const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+    const prompt = `Generate a personalized premium plan purchase nudge message for a user of our quiz app, QuizWala.
+User name: ${userName}
+Target Exam they are preparing for: ${targetExam}
+Weak Subject (if any): ${weakSubject || 'General'}
+Current Daily Streak: ${streakCount}
+Is Streak At Risk of resetting today? ${isStreakAtRisk ? 'Yes' : 'No'}
+
+Write a short, engaging, and highly persuasive nudge message in Hinglish (a blend of Hindi and English written in Latin script) encouraging the user to upgrade to premium.
+Tone: Supportive, motivational, student-friendly, and slightly urgent.
+Rules:
+- Address the student's exam preparation context (NEET, JEE, SSC, UPSC, etc.).
+- If they have a weak subject, mention that premium offers detailed AI explanations and practice questions in that subject to help them improve.
+- If their streak is at risk, emphasize saving it.
+- Keep the response short (max 2 sentences, 30-40 words).
+- Do not output any markdown formatting, quotes, or JSON. Just the raw text.`;
+
+    try {
+      const text = await generateTextWithModelFallback(genAI, prompt);
+      return text.trim();
+    } catch (e) {
+      logger.warn(`Failed to generate personalized AI nudge: ${e}`);
+      return `Hey ${userName}, upgrade to premium to boost your ${targetExam} prep!`;
     }
   }
 }

@@ -1,5 +1,8 @@
 import { query } from '../../config/database';
 import { deleteCache, deleteCacheByPattern, getCache, setCache } from '../../utils/cache.util';
+import { sendNotificationToUser } from '../notifications/fcm-admin.service';
+import { logger } from '../../config/logger';
+
 const TTL = 300;
 
 function goalLeaderboardKey(goalSlug: string): string {
@@ -11,8 +14,52 @@ export async function invalidateLeaderboardCaches(): Promise<void> {
   await deleteCache('leaderboard:global');
 }
 
+async function checkAndNotifyOvertakes(userId: string, prevScore: number, newScore: number): Promise<void> {
+  try {
+    if (newScore <= prevScore) return;
+
+    // Get current user's target exam (target_exam) and name
+    const userRow = await query(`SELECT name, target_exam FROM users WHERE id = $1`, [userId]);
+    if (userRow.rows.length === 0) return;
+    const currentUserName = String(userRow.rows[0].name);
+    const goalSlug = String(userRow.rows[0].target_exam || 'general');
+
+    // Find all users in the same target exam whose score is between prevScore (exclusive) and newScore (inclusive)
+    // Order them DESC by score so we process them. We limit to 3 to avoid spamming.
+    const overtakenQuery = await query(
+      `SELECT lb.user_id, u.name, u.email
+       FROM leaderboard lb
+       INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
+       WHERE u.target_exam = $1 AND lb.user_id != $2
+         AND lb.total_score > $3 AND lb.total_score <= $4
+       ORDER BY lb.total_score DESC
+       LIMIT 3`,
+      [goalSlug, userId, prevScore, newScore]
+    );
+
+    for (const row of overtakenQuery.rows) {
+      const targetUserId = String(row.user_id);
+      const targetUserName = String(row.name);
+      
+      const title = 'Rank Overtaken! 🏆';
+      const body = `${currentUserName} has overtaken you on the ${goalSlug.toUpperCase()} Leaderboard! Tap to play and take back your rank!`;
+      
+      // Dispatch targeted notification
+      await sendNotificationToUser(targetUserId, title, body, {
+        route: '/home/leaderboard',
+      });
+      logger.info(`Leaderboard overtake notification triggered from ${currentUserName} to ${targetUserName} (${targetUserId})`);
+    }
+  } catch (err) {
+    logger.warn('Failed to check and notify leaderboard overtakes', { error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 export class LeaderboardService {
   async updateLeaderboard(userId: string, sessionScore: number): Promise<void> {
+    const prevLeaderboard = await query(`SELECT total_score FROM leaderboard WHERE user_id = $1`, [userId]);
+    const prevScore = prevLeaderboard.rows[0] ? Number(prevLeaderboard.rows[0].total_score) : 0;
+
     const r = await query(`SELECT id FROM leaderboard WHERE user_id = $1`, [userId]);
     if (r.rows.length === 0) {
       await query(
@@ -33,6 +80,10 @@ export class LeaderboardService {
     }
 
     await invalidateLeaderboardCaches();
+
+    // Check and trigger notifications for overtaken ranks
+    const newScore = prevScore + sessionScore;
+    await checkAndNotifyOvertakes(userId, prevScore, newScore);
   }
 
   /** Bonus points (e.g. quest rewards) without incrementing quiz counts. */
@@ -40,6 +91,9 @@ export class LeaderboardService {
     if (!points || points < 1) {
       return;
     }
+    const prevLeaderboard = await query(`SELECT total_score FROM leaderboard WHERE user_id = $1`, [userId]);
+    const prevScore = prevLeaderboard.rows[0] ? Number(prevLeaderboard.rows[0].total_score) : 0;
+
     const r = await query(
       `UPDATE leaderboard SET
          total_score = total_score + $2,
@@ -55,6 +109,10 @@ export class LeaderboardService {
       );
     }
     await invalidateLeaderboardCaches();
+
+    // Check and trigger notifications for overtaken ranks
+    const newScore = prevScore + points;
+    await checkAndNotifyOvertakes(userId, prevScore, newScore);
   }
 
   /**

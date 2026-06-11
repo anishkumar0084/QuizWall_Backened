@@ -3,6 +3,7 @@ import fs from 'fs';
 import { FIREBASE_SERVICE_ACCOUNT_PATH } from '../../config/data-paths';
 import { logger } from '../../config/logger';
 import { HttpError } from '../../utils/httpError';
+import { query } from '../../config/database';
 
 function hasApp(): boolean {
   return admin.apps.length > 0;
@@ -64,4 +65,36 @@ export async function sendTopicNotification(
     android: { priority: 'high' },
     apns: { payload: { aps: { sound: 'default' } } },
   });
+}
+
+export async function sendNotificationToUser(
+  userId: string,
+  title: string,
+  body: string,
+  data: Record<string, string> = {}
+): Promise<void> {
+  if (!hasApp()) {
+    logger.warn(`FCM not ready, skipping direct user notification for user ${userId}`);
+    return;
+  }
+  const tokenRes = await query(`SELECT token FROM user_fcm_tokens WHERE user_id = $1`, [userId]);
+  const tokens = tokenRes.rows.map((r) => String(r.token));
+  if (tokens.length === 0) {
+    logger.info(`No FCM tokens found for user ${userId}, notification skipped`);
+    return;
+  }
+
+  const messaging = admin.messaging();
+  try {
+    const response = await messaging.sendEachForMulticast({
+      tokens,
+      notification: { title, body },
+      data,
+      android: { priority: 'high' },
+      apns: { payload: { aps: { sound: 'default' } } },
+    });
+    logger.info(`FCM multicast sent to user ${userId}. Success: ${response.successCount}, Failure: ${response.failureCount}`);
+  } catch (e) {
+    logger.error(`FCM multicast failed for user ${userId}: ${e}`);
+  }
 }

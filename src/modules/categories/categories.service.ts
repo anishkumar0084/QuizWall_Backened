@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
+import { ensureDefaultCategoriesForGoal } from './ensure-default-categories';
 
 function mapCategory(row: {
   id: string;
@@ -31,6 +32,9 @@ export class CategoriesService {
 
   async getAllActive(goal?: string | null) {
     const g = goal?.trim().toLowerCase();
+    if (g && g.length > 0) {
+      await ensureDefaultCategoriesForGoal(g);
+    }
     const rows = await prisma.categories.findMany({
       where: {
         isActive: true,

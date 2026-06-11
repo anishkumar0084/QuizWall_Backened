@@ -1,7 +1,6 @@
 import { Response } from 'express';
 import { query } from '../../config/database';
-import { config } from '../../config/env';
-import { uploadUserAvatar } from '../../services/cloudinary-avatar.service';
+import { remoteConfigService } from '../config/remote-config.service';
 import { normalizeStudyGoalSlug } from '../../utils/studyGoal.util';
 import { invalidateLeaderboardCaches } from '../leaderboard/leaderboard.service';
 import { applyStreak } from '../quiz/quiz.service';
@@ -10,6 +9,8 @@ import type { LivesSnapshot } from './lives.service';
 import { reconcileLives } from './lives.service';
 import { AuthenticatedRequest } from '../../types';
 import { HttpError } from '../../utils/httpError';
+import { uploadUserAvatar } from '../../services/cloudinary-avatar.service';
+import { fetchInventory, purchaseShopItem, consumePowerUp } from './shop.service';
 
 type ProfileRow = {
   name: string;
@@ -21,6 +22,9 @@ type ProfileRow = {
   gems: number;
   daily_reward_can_claim: boolean;
   target_exam: string;
+  is_premium: boolean;
+  premium_plan: string | null;
+  premium_until: Date | null;
   created_at: Date;
 };
 
@@ -35,7 +39,9 @@ function attachLives<T extends Record<string, unknown>>(body: T, snap: LivesSnap
   };
 }
 
-function profileResponse(row: ProfileRow) {
+async function profileResponse(row: ProfileRow, userId: string) {
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  const inventory = await fetchInventory(userId);
   return {
     name: row.name,
     email: row.email,
@@ -48,14 +54,24 @@ function profileResponse(row: ProfileRow) {
     gems: row.gems,
     dailyReward: {
       canClaim: row.daily_reward_can_claim,
-      rewardGems: config.DAILY_REWARD_GEMS,
+      rewardGems: economy.dailyRewardGems,
     },
+    inventory,
+    isPremium: Boolean(row.is_premium),
+    premiumPlan: row.premium_plan,
+    premiumUntil:
+      row.premium_until instanceof Date
+        ? row.premium_until.toISOString()
+        : row.premium_until
+          ? String(row.premium_until)
+          : null,
   };
 }
 
 async function fetchProfileRow(userId: string): Promise<ProfileRow> {
   const r = await query(
     `SELECT u.name, u.email, u.avatar, u.target_exam, u.created_at, u.total_score, u.current_streak,
+            COALESCE(u.is_premium, false) AS is_premium, u.premium_plan, u.premium_until,
             COALESCE(u.gems, 0)::int AS gems,
             COALESCE(lb.total_quizzes, 0)::int AS games_played,
             (
@@ -93,7 +109,7 @@ export async function getProfile(req: AuthenticatedRequest, res: Response): Prom
   const uid = req.user!.userId;
   const livesSnap = await reconcileLives(uid);
   const row = await fetchProfileRow(uid);
-  res.json(attachLives(profileResponse(row), livesSnap));
+  res.json(attachLives(await profileResponse(row, uid), livesSnap));
 }
 
 export async function getAchievements(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -139,7 +155,7 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response): P
   const uid = req.user!.userId;
   const livesSnap = await reconcileLives(uid);
   const row = await fetchProfileRow(uid);
-  res.json(attachLives(profileResponse(row), livesSnap));
+  res.json(attachLives(await profileResponse(row, uid), livesSnap));
 }
 
 /** Multipart field `photo` (JPEG / PNG / WebP, max 2 MB). Requires Cloudinary env. */
@@ -163,13 +179,14 @@ export async function uploadAvatar(req: AuthenticatedRequest, res: Response): Pr
   const uid = req.user!.userId;
   const livesSnap = await reconcileLives(uid);
   const row = await fetchProfileRow(uid);
-  res.json(attachLives(profileResponse(row), livesSnap));
+  res.json(attachLives(await profileResponse(row, uid), livesSnap));
 }
 
 /** UTC calendar day; idempotent same-day. */
 export async function claimDailyReward(req: AuthenticatedRequest, res: Response): Promise<void> {
   const userId = req.user!.userId;
-  const reward = config.DAILY_REWARD_GEMS;
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  const reward = economy.dailyRewardGems;
   if (reward <= 0) {
     throw new HttpError(503, 'Daily reward is disabled');
   }
@@ -203,9 +220,88 @@ export async function claimDailyReward(req: AuthenticatedRequest, res: Response)
     attachLives(
       {
         gemsGranted: reward,
-        ...profileResponse(row),
+        ...(await profileResponse(row, userId)),
       },
       livesSnap
     )
   );
+}
+
+/** After user completes a rewarded ad (client-side). Capped per UTC day. */
+export async function claimRewardedAdBonus(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  const reward = economy.rewardedAdGems;
+  const maxPerDay = economy.rewardedAdMaxPerDay;
+  if (reward <= 0 || maxPerDay <= 0) {
+    throw new HttpError(503, 'Rewarded ad bonus is disabled');
+  }
+
+  const sel = await query<{
+    rewarded_ad_claims_utc_date: string | null;
+    rewarded_ad_claims_count: number;
+  }>(
+    `SELECT rewarded_ad_claims_utc_date::text, rewarded_ad_claims_count
+     FROM users WHERE id = $1`,
+    [userId]
+  );
+  if (sel.rows.length === 0) {
+    throw new HttpError(404, 'User not found');
+  }
+  const row = sel.rows[0]!;
+  const todayRow = await query<{ d: string }>(
+    `SELECT (timezone('utc', now()))::date::text AS d`
+  );
+  const todayStr = todayRow.rows[0]!.d;
+  let count = Number(row.rewarded_ad_claims_count) || 0;
+  if (row.rewarded_ad_claims_utc_date !== todayStr) {
+    count = 0;
+  }
+  if (count >= maxPerDay) {
+    throw new HttpError(429, 'Rewarded ad limit reached for today');
+  }
+
+  const upd = await query(
+    `UPDATE users SET
+       gems = gems + $1,
+       rewarded_ad_claims_utc_date = (timezone('utc', now()))::date,
+       rewarded_ad_claims_count = $2,
+       updated_at = NOW()
+     WHERE id = $3
+     RETURNING id`,
+    [reward, count + 1, userId]
+  );
+  if (upd.rows.length === 0) {
+    throw new HttpError(404, 'User not found');
+  }
+
+  const livesSnap = await reconcileLives(userId);
+  const profileRow = await fetchProfileRow(userId);
+  res.json(
+    attachLives(
+      {
+        gemsGranted: reward,
+        rewardedAdClaimsToday: count + 1,
+        rewardedAdMaxPerDay: maxPerDay,
+        ...(await profileResponse(profileRow, userId)),
+      },
+      livesSnap
+    )
+  );
+}
+
+export async function purchaseShop(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+  const itemId = String((req.body as { itemId?: string }).itemId || '').trim();
+  await purchaseShopItem(userId, itemId);
+  const livesSnap = await reconcileLives(userId);
+  const row = await fetchProfileRow(userId);
+  res.json(attachLives(await profileResponse(row, userId), livesSnap));
+}
+
+export async function consumeShopPowerUp(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+  const itemId = String((req.body as { itemId?: string }).itemId || '').trim();
+  const inventory = await consumePowerUp(userId, itemId);
+  res.json({ success: true, inventory });
 }

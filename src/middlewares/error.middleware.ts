@@ -11,7 +11,13 @@ export function errorMiddleware(
   res: Response,
   _next: NextFunction
 ): void {
-  logger.error(`${err.message || err}`);
+  const requestId = (req as Request & { id?: string }).id;
+  logger.error(`[${requestId || 'no-id'}] ${err.message || err}`, {
+    requestId,
+    method: req.method,
+    url: req.url,
+    statusCode: err.status || 500,
+  });
 
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {

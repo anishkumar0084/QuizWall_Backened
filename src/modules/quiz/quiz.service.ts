@@ -46,8 +46,26 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+function getISTDateString(d: Date): string {
+  const istTime = d.getTime() + (5.5 * 60 * 60 * 1000);
+  const istDate = new Date(istTime);
+  const yyyy = istDate.getUTCFullYear();
+  const mm = String(istDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(istDate.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getDaysDifferenceIST(d1: Date, d2: Date): number {
+  const str1 = getISTDateString(d1);
+  const str2 = getISTDateString(d2);
+  
+  const parts1 = str1.split('-').map(Number);
+  const parts2 = str2.split('-').map(Number);
+  
+  const utc1 = Date.UTC(parts1[0], parts1[1] - 1, parts1[2]);
+  const utc2 = Date.UTC(parts2[0], parts2[1] - 1, parts2[2]);
+  
+  return Math.round((utc1 - utc2) / (24 * 3600 * 1000));
 }
 
 /** Also used after daily reward claim so “streak” reflects opening the app / claiming. */
@@ -64,16 +82,18 @@ export async function applyStreak(userId: string): Promise<{ currentStreak: numb
     current_streak: number;
     best_streak: number;
   };
-  const today = startOfDay(new Date());
+  
+  const now = new Date();
   let streak = row.current_streak;
-  const last = row.last_played_at ? startOfDay(new Date(row.last_played_at)) : null;
+  let shouldUpdate = true;
 
-  if (!last) {
+  if (!row.last_played_at) {
     streak = 1;
   } else {
-    const diffDays = Math.round((today.getTime() - last.getTime()) / (24 * 3600 * 1000));
+    const diffDays = getDaysDifferenceIST(now, new Date(row.last_played_at));
     if (diffDays === 0) {
       /* same day */
+      shouldUpdate = false;
     } else if (diffDays === 1) {
       streak = row.current_streak + 1;
     } else {
@@ -81,31 +101,91 @@ export async function applyStreak(userId: string): Promise<{ currentStreak: numb
     }
   }
 
-  const best = Math.max(row.best_streak, streak);
-  await query(
-    `UPDATE users SET current_streak = $2, best_streak = $3, last_played_at = NOW(), updated_at = NOW() WHERE id = $1`,
-    [userId, streak, best]
-  );
+  if (shouldUpdate) {
+    const best = Math.max(row.best_streak, streak);
+    await query(
+      `UPDATE users SET current_streak = $2, best_streak = $3, last_played_at = NOW(), updated_at = NOW() WHERE id = $1`,
+      [userId, streak, best]
+    );
+  }
   return { currentStreak: streak };
 }
 
 export class QuizService {
   async getQuestions(categoryId: string, difficulty: string, count = 10, aiIdentityKey?: string) {
+    if (aiIdentityKey && aiIdentityKey.startsWith('u:')) {
+      const userId = aiIdentityKey.substring(2);
+      await redisClient.set(`active_quiz_session:${userId}`, categoryId, { EX: 600 });
+    }
+
+    const userId = aiIdentityKey && aiIdentityKey.startsWith('u:') ? aiIdentityKey.substring(2) : null;
+    let playedIds: string[] = [];
+
+    // Fetch user's played questions in the last 30 days
+    if (userId) {
+      try {
+        const history = await query<{ qid: string }>(
+          `SELECT DISTINCT unnest(question_ids) as qid 
+           FROM quiz_sessions 
+           WHERE user_id = $1 AND completed_at >= NOW() - INTERVAL '30 days'`,
+          [userId]
+        );
+        playedIds = history.rows.map(r => String(r.qid));
+      } catch (err) {
+        logger.warn(`Failed to fetch play history for user ${userId}: ${err}`);
+      }
+    }
+
     const cacheKey = `quiz:cat:${categoryId}:diff:${difficulty}`;
     const hit = await getCache<Record<string, unknown>[]>(cacheKey);
     if (hit && hit.length >= count) {
-      return shuffle(hit).slice(0, count);
+      const filtered = userId && playedIds.length > 0
+        ? hit.filter(q => !playedIds.includes(String(q.id)))
+        : hit;
+      if (filtered.length >= count) {
+        return shuffle(filtered).slice(0, count);
+      }
     }
 
-    const db = await query(
-      `SELECT * FROM questions
-       WHERE category_id = $1 AND difficulty = $2 AND is_active = true
-       ORDER BY RANDOM()
-       LIMIT $3`,
-      [categoryId, difficulty, count]
-    );
+    let rows: Record<string, unknown>[] = [];
+    if (userId && playedIds.length > 0) {
+      const db = await query(
+        `SELECT * FROM questions
+         WHERE category_id = $1 AND difficulty = $2 AND is_active = true
+           AND id NOT IN (SELECT unnest($4::uuid[]))
+         ORDER BY RANDOM()
+         LIMIT $3`,
+        [categoryId, difficulty, count, playedIds]
+      );
+      rows = db.rows as Record<string, unknown>[];
+    } else {
+      const db = await query(
+        `SELECT * FROM questions
+         WHERE category_id = $1 AND difficulty = $2 AND is_active = true
+         ORDER BY RANDOM()
+         LIMIT $3`,
+        [categoryId, difficulty, count]
+      );
+      rows = db.rows as Record<string, unknown>[];
+    }
 
-    const rows = db.rows as Record<string, unknown>[];
+    // Fallback if 30-day filter returned fewer questions than needed
+    if (rows.length < count) {
+      const remaining = count - rows.length;
+      const excludeIds = rows.map(r => String(r.id));
+      
+      const dbFallback = await query(
+        `SELECT * FROM questions
+         WHERE category_id = $1 AND difficulty = $2 AND is_active = true
+           ${excludeIds.length > 0 ? 'AND id NOT IN (SELECT unnest($4::uuid[]))' : ''}
+         ORDER BY RANDOM()
+         LIMIT $3`,
+        excludeIds.length > 0 
+          ? [categoryId, difficulty, remaining, excludeIds]
+          : [categoryId, difficulty, remaining]
+      );
+      rows = [...rows, ...dbFallback.rows] as Record<string, unknown>[];
+    }
 
     if (rows.length < count) {
       if (aiIdentityKey) {
@@ -201,14 +281,60 @@ export class QuizService {
       timeTakenSeconds: number;
       isDailyChallenge?: boolean;
       practiceReview?: boolean;
+      xpBoosterUsed?: boolean;
     }
   ) {
-    const { categoryId, answers, timeTakenSeconds, isDailyChallenge, practiceReview } = body;
+    const { categoryId, answers, timeTakenSeconds, isDailyChallenge, practiceReview, xpBoosterUsed } =
+      body;
     if (!answers.length) {
       throw new HttpError(400, 'No answers');
     }
     if (answers.length > config.QUIZ_MAX_QUESTIONS_PER_SESSION) {
       throw new HttpError(400, 'Too many answers');
+    }
+
+    // Active session validation check
+    const activeKey = `active_quiz_session:${userId}`;
+    const active = await redisClient.get(activeKey);
+    const expectedActive = isDailyChallenge ? 'daily' : (practiceReview ? 'practice' : categoryId);
+    if (!active || active !== expectedActive) {
+      await query(
+        `INSERT INTO suspicious_activity_logs (user_id, activity_type, details)
+         VALUES ($1, $2, $3)`,
+        [
+          userId,
+          'BYPASS_SUBMIT',
+          JSON.stringify({
+            categoryId,
+            timeTakenSeconds,
+            answersCount: answers.length,
+            activeSessionValue: active,
+            expectedActiveValue: expectedActive,
+          }),
+        ]
+      );
+      throw new HttpError(400, 'Suspicious activity detected (Invalid or expired active session)');
+    }
+    await redisClient.del(activeKey);
+
+    // Speed hack timing check
+    const speed = timeTakenSeconds / answers.length;
+    if (speed < 0.8) {
+      await query(
+        `INSERT INTO suspicious_activity_logs (user_id, activity_type, details)
+         VALUES ($1, $2, $3)`,
+        [
+          userId,
+          'SPEED_HACK',
+          JSON.stringify({
+            categoryId,
+            timeTakenSeconds,
+            questionsCount: answers.length,
+            speedSecondsPerQuestion: speed,
+          }),
+        ]
+      );
+      throw new HttpError(400, 'Suspicious activity detected (Speed Hack)');
     }
 
     const catRow = await query(`SELECT id FROM categories WHERE id = $1 AND is_active = true`, [categoryId]);
@@ -262,13 +388,20 @@ export class QuizService {
       catMap
     );
 
-    const score = correctCount * config.QUIZ_SCORE_PER_CORRECT;
+    const scoreMultiplier = xpBoosterUsed
+      ? await (async () => {
+          const { consumePowerUp } = await import('../profile/shop.service');
+          await consumePowerUp(userId, 'xp_booster');
+          return 2;
+        })()
+      : 1;
+    const score = correctCount * config.QUIZ_SCORE_PER_CORRECT * scoreMultiplier;
     const totalQuestions = answers.length;
 
     await query(
       `INSERT INTO quiz_sessions (
-        user_id, category_id, total_questions, correct_answers, score, time_taken_seconds, is_daily_challenge, is_practice_review
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        user_id, category_id, total_questions, correct_answers, score, time_taken_seconds, is_daily_challenge, is_practice_review, question_ids
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::uuid[])`,
       [
         userId,
         categoryId,
@@ -278,6 +411,7 @@ export class QuizService {
         timeTakenSeconds,
         !!isDailyChallenge,
         !!practiceReview,
+        ids,
       ]
     );
 
@@ -339,6 +473,32 @@ export class QuizService {
       throw new HttpError(400, 'Score does not match correct count');
     }
 
+    // Active session validation check
+    const activeKey = `active_quiz_session:${userId}`;
+    const active = await redisClient.get(activeKey);
+    const expectedActive = isDailyChallenge ? 'daily' : categoryId;
+    if (!active || active !== expectedActive) {
+      await query(
+        `INSERT INTO suspicious_activity_logs (user_id, activity_type, details)
+         VALUES ($1, $2, $3)`,
+        [
+          userId,
+          'BYPASS_SUBMIT',
+          JSON.stringify({
+            categoryId,
+            score,
+            correctCount,
+            totalQuestions,
+            activeSessionValue: active,
+            expectedActiveValue: expectedActive,
+            route: 'submitScore',
+          }),
+        ]
+      );
+      throw new HttpError(400, 'Suspicious activity detected (Invalid or expired active session)');
+    }
+    await redisClient.del(activeKey);
+
     const catRow = await query(`SELECT id FROM categories WHERE id = $1 AND is_active = true`, [categoryId]);
     if (catRow.rows.length === 0) {
       throw new HttpError(400, 'Invalid category');
@@ -387,8 +547,10 @@ export class QuizService {
     }
 
     const lockKey = `daily:build:${today}`;
-    const acquired = await redisClient.set(lockKey, '1', { NX: true, EX: 120 });
+    const LOCK_TTL = 300; // 5 minutes (increased from 120s)
+    const acquired = await redisClient.set(lockKey, '1', { NX: true, EX: LOCK_TTL });
     if (!acquired) {
+      // Wait for the other instance to finish (up to 20 seconds)
       for (let attempt = 0; attempt < 40; attempt++) {
         await new Promise<void>((r) => setTimeout(r, 500));
         const retry = await getCache<Record<string, unknown>[]>(cacheKey);
@@ -398,6 +560,15 @@ export class QuizService {
       }
       throw new HttpError(503, 'Daily challenge is loading, please try again shortly.');
     }
+
+    // Heartbeat interval to keep lock alive during long AI generation
+    const heartbeat = setInterval(async () => {
+      try {
+        await redisClient.expire(lockKey, LOCK_TTL);
+      } catch (e) {
+        logger.warn('Daily challenge lock heartbeat failed', { error: e instanceof Error ? e.message : String(e) });
+      }
+    }, 60000); // Refresh lock every 60 seconds
 
     try {
       const again = await getCache<Record<string, unknown>[]>(cacheKey);
@@ -412,7 +583,10 @@ export class QuizService {
         throw new HttpError(404, 'No categories');
       }
       const c = cat.rows[0] as { id: string; name: string };
+      
+      logger.info(`Generating daily challenge for ${today}`, { category: c.name });
       const generated = await geminiService.generateQuestions(c.name, 'medium', 5, 'en');
+      
       const stored: Record<string, unknown>[] = [];
       for (const g of generated) {
         const ins = await query(
@@ -426,8 +600,10 @@ export class QuizService {
         stored.push(rowToAppQuestion(ins.rows[0] as Record<string, unknown>));
       }
       await setCache(cacheKey, stored, 86400);
+      logger.info(`Daily challenge cached successfully for ${today}`, { questionCount: stored.length });
       return stored;
     } finally {
+      clearInterval(heartbeat);
       await redisClient.del(lockKey);
     }
   }
@@ -471,11 +647,16 @@ export class QuizService {
     }
 
     const questions = await this.ensureDailyQuestionsCached();
+    await redisClient.set(`active_quiz_session:${userId}`, 'daily', { EX: 600 });
     return { questions };
   }
 
   async getHistory(userId: string, page = 1, limit = 10) {
-    const offset = (page - 1) * limit;
+    // Enforce pagination limits to prevent DoS
+    const safeLimit = Math.min(Math.max(1, limit), 100); // Max 100 items per page
+    const safePage = Math.max(1, page);
+    const offset = (safePage - 1) * safeLimit;
+    
     const r = await query(
       `SELECT qs.*, c.name AS category_name
        FROM quiz_sessions qs
@@ -483,7 +664,7 @@ export class QuizService {
        WHERE qs.user_id = $1 AND qs.is_practice_review = false
        ORDER BY qs.completed_at DESC
        LIMIT $2 OFFSET $3`,
-      [userId, limit, offset]
+      [userId, safeLimit, offset]
     );
     const c = await query(
       `SELECT COUNT(*)::int AS n FROM quiz_sessions WHERE user_id = $1 AND is_practice_review = false`,
@@ -504,7 +685,7 @@ export class QuizService {
         completedAt: completed ? new Date(completed as string | Date).toISOString() : null,
       };
     });
-    return { items, total, page, limit };
+    return { items, total, page: safePage, limit: safeLimit };
   }
 
   /**
@@ -584,7 +765,9 @@ export class QuizService {
    * Wrong-answer pool for “practice mistakes” — picks the category with the most mistakes, then random questions.
    */
   async getPracticeMistakes(userId: string, limit = 10) {
-    const cap = Math.min(config.QUIZ_MAX_QUESTIONS_PER_SESSION, Math.max(1, limit));
+    // Enforce max limit (use smaller of config limit or 50)
+    const maxAllowed = Math.min(config.QUIZ_MAX_QUESTIONS_PER_SESSION, 50);
+    const cap = Math.min(maxAllowed, Math.max(1, limit));
     const countR = await query(
       `SELECT COUNT(*)::int AS c FROM user_question_mistakes WHERE user_id = $1`,
       [userId]
@@ -617,7 +800,77 @@ export class QuizService {
     }
 
     const questions = await this.fetchQuestionsByIdsOrdered(ids);
+    await redisClient.set(`active_quiz_session:${userId}`, 'practice', { EX: 600 });
     return { categoryId, mistakeCount: total, questions };
+  }
+
+  async explainQuestion(userId: string, questionId: string, method?: 'gems' | 'ad') {
+    const userRes = await query(`SELECT is_premium, gems FROM users WHERE id = $1`, [userId]);
+    if (userRes.rows.length === 0) {
+      throw new HttpError(404, 'User not found');
+    }
+    const user = userRes.rows[0] as { is_premium: boolean; gems: number };
+    let newGems = user.gems;
+
+    if (!user.is_premium) {
+      if (method === 'gems') {
+        if (user.gems < 5) {
+          throw new HttpError(400, 'Insufficient gems. You need 5 gems to unlock this explanation.');
+        }
+        await query(`UPDATE users SET gems = gems - 5, updated_at = NOW() WHERE id = $1`, [userId]);
+        newGems = user.gems - 5;
+      } else if (method === 'ad') {
+        // Ad verified, no deduction
+      } else {
+        throw new HttpError(400, 'Please select a method (gems or ad) to unlock this explanation.');
+      }
+    }
+
+    const qres = await query(
+      `SELECT question, option_a, option_b, option_c, option_d, correct_option, explanation FROM questions WHERE id = $1`,
+      [questionId]
+    );
+    if (qres.rows.length === 0) {
+      throw new HttpError(404, 'Question not found');
+    }
+    const question = qres.rows[0] as {
+      question: string;
+      option_a: string;
+      option_b: string;
+      option_c: string;
+      option_d: string;
+      correct_option: string;
+      explanation: string | null;
+    };
+
+    let explanation = question.explanation;
+    if (!explanation || explanation.trim().length < 30) {
+      explanation = await geminiService.generateExplanation(
+        question.question,
+        [question.option_a, question.option_b, question.option_c, question.option_d],
+        question.correct_option
+      );
+      await query(`UPDATE questions SET explanation = $1 WHERE id = $2`, [explanation, questionId]);
+    }
+
+    return {
+      success: true,
+      explanation,
+      gems: newGems,
+      isPremium: user.is_premium,
+    };
+  }
+
+  async reportQuestion(userId: string, questionId: string, reason: string): Promise<boolean> {
+    const exists = await query(`SELECT id FROM questions WHERE id = $1`, [questionId]);
+    if (exists.rows.length === 0) {
+      throw new HttpError(404, 'Question not found');
+    }
+    await query(
+      `INSERT INTO question_reports (question_id, user_id, reason) VALUES ($1, $2, $3)`,
+      [questionId, userId, reason || 'unspecified']
+    );
+    return true;
   }
 }
 

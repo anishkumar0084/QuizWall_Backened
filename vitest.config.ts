@@ -5,6 +5,7 @@ export default defineConfig({
     globals: false,
     environment: 'node',
     setupFiles: ['./tests/setupVitest.ts'],
+    globalTeardown: './tests/globalTeardown.ts',
     include: ['tests/**/*.spec.ts'],
     coverage: {
       provider: 'v8',

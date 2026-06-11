@@ -34,6 +34,7 @@ export type ActiveBattleRoom = {
   roundAnswers: Partial<Record<string, number | null>>;
   questionTimer: NodeJS.Timeout | null;
   ended: boolean;
+  questionSentAt?: number;
 };
 
 export type LiveBattleNamespace = Namespace;

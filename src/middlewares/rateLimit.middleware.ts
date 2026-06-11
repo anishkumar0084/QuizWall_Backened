@@ -6,7 +6,7 @@ const msg = { success: false, message: 'Too many requests, please try again late
 
 export const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: config.NODE_ENV === 'production' ? 100 : 2000,
   standardHeaders: true,
   legacyHeaders: false,
   message: msg,
@@ -57,5 +57,19 @@ export const quizScoreLimiter = rateLimit({
       return `quiz:score:d:${r.anonymousDeviceId}`;
     }
     return `quiz:score:ip:${req.ip}`;
+  },
+});
+
+/** Admin endpoints rate limiter - prevents brute force on admin secret */
+export const adminLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 500,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many admin requests. Please try again later.' },
+  keyGenerator: (req) => {
+    const secret = req.headers['x-admin-secret'] as string;
+    const userId = (req as AuthenticatedRequest).user?.userId;
+    return `admin:${secret || userId || req.ip}`;
   },
 });

@@ -16,7 +16,7 @@ describe.skipIf(process.env.CI !== 'true')('GET /health/ready (CI + Postgres + R
     const res = await request(app).get('/health/ready');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ready');
-    expect(res.body.database).toBe('ok');
-    expect(res.body.redis).toBe('ok');
+    expect(res.body.checks.database).toBe(true);
+    expect(res.body.checks.redis).toBe(true);
   });
 });

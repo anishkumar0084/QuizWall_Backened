@@ -99,6 +99,45 @@ export class AdminService {
     }));
   }
 
+  async createStudyGoal(input: {
+    slug: string;
+    name: string;
+    nameHindi?: string | null;
+    description?: string | null;
+    sortOrder?: number;
+  }) {
+    const slug = input.slug.trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_]{1,30}$/.test(slug)) {
+      throw new HttpError(400, 'Invalid slug');
+    }
+    try {
+      const rec = await prisma.study_goals.create({
+        data: {
+          slug,
+          name: input.name.trim(),
+          nameHindi: input.nameHindi?.trim() || null,
+          description: input.description?.trim() || null,
+          sortOrder: input.sortOrder ?? 100,
+          isActive: true,
+        },
+      });
+      return {
+        slug: rec.slug,
+        name: rec.name,
+        nameHindi: rec.nameHindi,
+        description: rec.description,
+        isActive: rec.isActive,
+        sortOrder: rec.sortOrder,
+        createdAt: rec.createdAt.toISOString(),
+      };
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new HttpError(409, 'Study goal slug already exists');
+      }
+      throw e;
+    }
+  }
+
   async patchStudyGoal(
     slug: string,
     patch: { name?: string; nameHindi?: string | null; description?: string | null; isActive?: boolean; sortOrder?: number }
@@ -136,18 +175,22 @@ export class AdminService {
   }
 
   async getUsers(page = 1, limit = 20, search = '') {
-    const offset = (page - 1) * limit;
+    // Enforce pagination limits
+    const safeLimit = Math.min(Math.max(1, limit), 100); // Max 100 users per page
+    const safePage = Math.max(1, page);
+    const offset = (safePage - 1) * safeLimit;
     const term = `%${search}%`;
+    
     const r = await query(
       `SELECT u.id, u.name, u.email, u.role, u.is_active, u.created_at,
-              u.total_score, u.current_streak, u.last_played_at,
+              u.target_exam, u.total_score, u.current_streak, u.last_played_at,
               COALESCE(lb.total_quizzes, 0)::int AS quiz_count
        FROM users u
        LEFT JOIN leaderboard lb ON lb.user_id = u.id
        WHERE u.name ILIKE $1 OR u.email ILIKE $1
        ORDER BY u.created_at DESC
        LIMIT $2 OFFSET $3`,
-      [term, limit, offset]
+      [term, safeLimit, offset]
     );
     const c = await query(
       `SELECT COUNT(*)::int AS n FROM users WHERE name ILIKE $1 OR email ILIKE $1`,
@@ -156,8 +199,8 @@ export class AdminService {
     return {
       items: r.rows,
       total: (c.rows[0] as { n: number }).n,
-      page,
-      limit,
+      page: safePage,
+      limit: safeLimit,
     };
   }
 
@@ -216,47 +259,177 @@ export class AdminService {
     return { generated: inserted.length, questionIds: inserted.map((x) => x.id) };
   }
 
-  async getQuestions(categoryId: string, page = 1, limit = 20, difficulty?: string) {
-    const offset = (page - 1) * limit;
-    if (difficulty) {
-      const r = await query(
-        `SELECT * FROM questions WHERE category_id = $1 AND is_active = true AND difficulty = $4
-         ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
-        [categoryId, limit, offset, difficulty]
-      );
-      const c = await query(
-        `SELECT COUNT(*)::int AS n FROM questions
-         WHERE category_id = $1 AND is_active = true AND difficulty = $2`,
-        [categoryId, difficulty]
-      );
-      return { items: r.rows, total: (c.rows[0] as { n: number }).n, page, limit };
-    }
+  async getQuestions(
+    categoryId: string,
+    page = 1,
+    limit = 20,
+    difficulty?: string,
+    status: 'all' | 'active' | 'inactive' = 'all'
+  ) {
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const safePage = Math.max(1, page);
+    const offset = (safePage - 1) * safeLimit;
+    const activeClause =
+      status === 'active'
+        ? 'AND is_active = true'
+        : status === 'inactive'
+          ? 'AND is_active = false'
+          : '';
+    const diffClause = difficulty ? 'AND difficulty = $4' : '';
+    const params: unknown[] = [categoryId, safeLimit, offset];
+    if (difficulty) params.push(difficulty);
+
     const r = await query(
-      `SELECT * FROM questions WHERE category_id = $1 AND is_active = true
-       ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
-      [categoryId, limit, offset]
+      `SELECT * FROM questions WHERE category_id = $1 ${activeClause} ${diffClause}
+       ORDER BY is_active DESC, created_at DESC LIMIT $2 OFFSET $3`,
+      params
     );
-    const c = await query(
-      `SELECT COUNT(*)::int AS n FROM questions WHERE category_id = $1 AND is_active = true`,
-      [categoryId]
-    );
-    return { items: r.rows, total: (c.rows[0] as { n: number }).n, page, limit };
+    const countParams: unknown[] = [categoryId];
+    let countSql = `SELECT COUNT(*)::int AS n FROM questions WHERE category_id = $1 ${activeClause}`;
+    if (difficulty) {
+      countSql += ' AND difficulty = $2';
+      countParams.push(difficulty);
+    }
+    const c = await query(countSql, countParams);
+    return { items: r.rows, total: (c.rows[0] as { n: number }).n, page: safePage, limit: safeLimit };
   }
 
-  async deleteQuestion(questionId: string) {
+  private async syncCategoryQuestionCount(categoryId: string): Promise<void> {
+    await query(
+      `UPDATE categories SET question_count = (
+        SELECT COUNT(*)::int FROM questions WHERE category_id = $1 AND is_active = true
+      ) WHERE id = $1`,
+      [categoryId]
+    );
+  }
+
+  async createQuestion(input: {
+    categoryId: string;
+    question: string;
+    optionA: string;
+    optionB: string;
+    optionC: string;
+    optionD: string;
+    correctOption: string;
+    difficulty?: string;
+    language?: string;
+    explanation?: string | null;
+  }) {
+    const cat = await query(`SELECT id FROM categories WHERE id = $1`, [input.categoryId]);
+    if (cat.rows.length === 0) {
+      throw new HttpError(404, 'Category not found');
+    }
+    const difficulty = input.difficulty || 'medium';
+    const language = input.language || 'en';
     const r = await query(
-      `UPDATE questions SET is_active = false WHERE id = $1 RETURNING id`,
+      `INSERT INTO questions (
+        category_id, question, option_a, option_b, option_c, option_d,
+        correct_option, explanation, difficulty, language, source, is_active
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'manual',true)
+      RETURNING *`,
+      [
+        input.categoryId,
+        input.question.trim(),
+        input.optionA.trim(),
+        input.optionB.trim(),
+        input.optionC.trim(),
+        input.optionD.trim(),
+        input.correctOption.toUpperCase(),
+        input.explanation?.trim() || null,
+        difficulty,
+        language,
+      ]
+    );
+    await this.syncCategoryQuestionCount(input.categoryId);
+    return r.rows[0];
+  }
+
+  async updateQuestion(
+    questionId: string,
+    patch: {
+      categoryId?: string;
+      question?: string;
+      optionA?: string;
+      optionB?: string;
+      optionC?: string;
+      optionD?: string;
+      correctOption?: string;
+      difficulty?: string;
+      language?: string;
+      explanation?: string | null;
+    }
+  ) {
+    const cur = await query(`SELECT category_id FROM questions WHERE id = $1`, [questionId]);
+    if (cur.rows.length === 0) {
+      throw new HttpError(404, 'Question not found');
+    }
+    const oldCategoryId = (cur.rows[0] as { category_id: string }).category_id;
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    let i = 1;
+    const set = (col: string, val: unknown) => {
+      fields.push(`${col} = $${i++}`);
+      values.push(val);
+    };
+    if (patch.categoryId) set('category_id', patch.categoryId);
+    if (patch.question !== undefined) set('question', patch.question.trim());
+    if (patch.optionA !== undefined) set('option_a', patch.optionA.trim());
+    if (patch.optionB !== undefined) set('option_b', patch.optionB.trim());
+    if (patch.optionC !== undefined) set('option_c', patch.optionC.trim());
+    if (patch.optionD !== undefined) set('option_d', patch.optionD.trim());
+    if (patch.correctOption !== undefined) set('correct_option', patch.correctOption.toUpperCase());
+    if (patch.difficulty !== undefined) set('difficulty', patch.difficulty);
+    if (patch.language !== undefined) set('language', patch.language);
+    if (patch.explanation !== undefined) set('explanation', patch.explanation?.trim() || null);
+    if (fields.length === 0) {
+      throw new HttpError(400, 'No fields to update');
+    }
+    values.push(questionId);
+    const r = await query(
+      `UPDATE questions SET ${fields.join(', ')} WHERE id = $${i} RETURNING *`,
+      values
+    );
+    const row = r.rows[0] as { category_id: string };
+    await this.syncCategoryQuestionCount(oldCategoryId);
+    if (patch.categoryId && patch.categoryId !== oldCategoryId) {
+      await this.syncCategoryQuestionCount(patch.categoryId);
+    } else {
+      await this.syncCategoryQuestionCount(row.category_id);
+    }
+    return r.rows[0];
+  }
+
+  async restoreQuestion(questionId: string) {
+    const r = await query(
+      `UPDATE questions SET is_active = true WHERE id = $1 RETURNING *`,
       [questionId]
     );
     if (r.rows.length === 0) {
       throw new HttpError(404, 'Question not found');
     }
+    const categoryId = (r.rows[0] as { category_id: string }).category_id;
+    await this.syncCategoryQuestionCount(categoryId);
+    return r.rows[0];
+  }
+
+  async deleteQuestion(questionId: string) {
+    const r = await query(
+      `UPDATE questions SET is_active = false WHERE id = $1 RETURNING id, category_id`,
+      [questionId]
+    );
+    if (r.rows.length === 0) {
+      throw new HttpError(404, 'Question not found');
+    }
+    await this.syncCategoryQuestionCount((r.rows[0] as { category_id: string }).category_id);
     return { id: questionId, deleted: true };
   }
 
   /** Paginated friend async challenges (support / debug). */
   async listFriendChallenges(page = 1, limit = 20, search = '') {
-    const offset = (page - 1) * limit;
+    // Enforce pagination limits
+    const safeLimit = Math.min(Math.max(1, limit), 100); // Max 100 challenges per page
+    const safePage = Math.max(1, page);
+    const offset = (safePage - 1) * safeLimit;
     const term = search.trim();
     const mapRow = (row: Record<string, unknown>) => ({
       id: row.id as string,
@@ -303,7 +476,7 @@ export class AdminService {
          WHERE f.invite_code ILIKE $1 OR uc.email ILIKE $1 OR uc.name ILIKE $1
          ORDER BY f.created_at DESC
          LIMIT $2 OFFSET $3`,
-        [t, limit, offset]
+        [t, safeLimit, offset]
       );
       const c = await query(
         `SELECT COUNT(*)::int AS n
@@ -315,8 +488,8 @@ export class AdminService {
       return {
         items: r.rows.map((row) => mapRow(row as Record<string, unknown>)),
         total: (c.rows[0] as { n: number }).n,
-        page,
-        limit,
+        page: safePage,
+        limit: safeLimit,
       };
     }
 
@@ -335,14 +508,14 @@ export class AdminService {
        LEFT JOIN users uo ON uo.id = f.opponent_id
        ORDER BY f.created_at DESC
        LIMIT $1 OFFSET $2`,
-      [limit, offset]
+      [safeLimit, offset]
     );
     const c = await query(`SELECT COUNT(*)::int AS n FROM friend_quiz_challenges`, []);
     return {
       items: r.rows.map((row) => mapRow(row as Record<string, unknown>)),
       total: (c.rows[0] as { n: number }).n,
-      page,
-      limit,
+      page: safePage,
+      limit: safeLimit,
     };
   }
 
@@ -406,6 +579,100 @@ export class AdminService {
       [id]
     );
     return row.rows[0];
+  }
+
+  async getSuspiciousLogs(page = 1, limit = 20) {
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const safePage = Math.max(1, page);
+    const offset = (safePage - 1) * safeLimit;
+
+    const r = await query(
+      `SELECT s.id, s.user_id, s.activity_type, s.details, s.created_at, u.name AS user_name, u.email AS user_email
+       FROM suspicious_activity_logs s
+       LEFT JOIN users u ON u.id = s.user_id
+       ORDER BY s.created_at DESC
+       LIMIT $1 OFFSET $2`,
+      [safeLimit, offset]
+    );
+
+    const c = await query(`SELECT COUNT(*)::int AS n FROM suspicious_activity_logs`);
+
+    return {
+      items: r.rows,
+      total: (c.rows[0] as { n: number }).n,
+      page: safePage,
+      limit: safeLimit,
+    };
+  }
+
+  async autonomousSync() {
+    // 1. Auto-moderation of reported questions
+    const reportsRes = await query<{ question_id: string }>(
+      `SELECT question_id
+       FROM question_reports
+       WHERE resolved = false
+       GROUP BY question_id
+       HAVING COUNT(*) >= 3`
+    );
+    
+    const archivedQuestions: string[] = [];
+    for (const row of reportsRes.rows) {
+      const qid = row.question_id;
+      // Mark question inactive
+      const r = await query(
+        `UPDATE questions SET is_active = false WHERE id = $1 RETURNING category_id`,
+        [qid]
+      );
+      if (r.rows.length > 0) {
+        archivedQuestions.push(qid);
+        const catId = (r.rows[0] as { category_id: string }).category_id;
+        await this.syncCategoryQuestionCount(catId);
+      }
+      // Resolve reports
+      await query(
+        `UPDATE question_reports SET resolved = true WHERE question_id = $1`,
+        [qid]
+      );
+    }
+
+    // 2. Auto-optimize remote config based on category trends
+    const trendingRes = await query<{ category_id: string; name: string }>(
+      `SELECT qs.category_id, c.name, COUNT(*)::int AS session_count
+       FROM quiz_sessions qs
+       JOIN categories c ON c.id = qs.category_id
+       WHERE qs.completed_at >= NOW() - INTERVAL '7 days'
+         AND qs.is_practice_review = false
+       GROUP BY qs.category_id, c.name
+       ORDER BY COUNT(*) DESC
+       LIMIT 1`
+    );
+
+    let updatedBanner = false;
+    let trendingCategoryName = '';
+    if (trendingRes.rows.length > 0) {
+      const topCat = trendingRes.rows[0];
+      trendingCategoryName = topCat.name;
+      
+      const { remoteConfigService } = await import('../config/remote-config.service');
+      const pmts = await remoteConfigService.getPaymentConfig();
+      const hasPayments = pmts.razorpayEnabled && pmts.razorpayKeyId;
+      if (!hasPayments) {
+        await remoteConfigService.update({
+          announcementEnabled: true,
+          announcementTitle: `Trending: ${topCat.name}! 🔥`,
+          announcementBody: `Join thousands of students playing ${topCat.name} quizzes today!`,
+          announcementRoute: `/home/quiz-setup?categoryId=${topCat.category_id}`,
+        });
+        updatedBanner = true;
+      }
+    }
+
+    return {
+      success: true,
+      archivedQuestions,
+      trendingCategoryName,
+      updatedBanner,
+    };
   }
 }
 

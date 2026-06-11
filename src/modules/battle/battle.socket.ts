@@ -71,6 +71,13 @@ export function attachLiveBattle(httpServer: HttpServer): Server {
 
   ns.on('connection', (socket) => {
     const s = socket as AuthSocket;
+    const userId = s.data.userId!;
+
+    // Check if the user is already in an active battle and reconnect them
+    const activeRoomId = manager.findActiveRoomForUser(userId);
+    if (activeRoomId) {
+      manager.handlePlayerReconnect(s, activeRoomId);
+    }
 
     socket.on('battle:find_match', (payload: { categoryId?: string | null; mode?: string }) => {
       const mode = (payload?.mode ?? 'quick') as BattleMode;

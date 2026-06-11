@@ -23,4 +23,13 @@ describe('HTTP smoke', () => {
     expect(res.body).toHaveProperty('onlineInBattle');
     expect(typeof res.body.onlineInBattle).toBe('number');
   });
+
+  it('GET /metrics returns prometheus format', async () => {
+    await request(app).get('/health');
+    const res = await request(app).get('/metrics');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/plain/);
+    expect(res.text).toContain('http_requests_total');
+    expect(res.text).toContain('process_uptime_seconds');
+  });
 });

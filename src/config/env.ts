@@ -104,6 +104,15 @@ export const config = {
     60_000,
     parseInt(process.env.AI_GENERATION_WINDOW_MS || String(60 * 60 * 1000), 10)
   ),
+  /** Admin panel AI question generation — separate higher cap per admin user (Redis). */
+  ADMIN_AI_GENERATION_MAX_PER_WINDOW: Math.max(
+    0,
+    parseInt(process.env.ADMIN_AI_GENERATION_MAX_PER_WINDOW || '60', 10)
+  ),
+  ADMIN_AI_GENERATION_WINDOW_MS: Math.max(
+    60_000,
+    parseInt(process.env.ADMIN_AI_GENERATION_WINDOW_MS || String(60 * 60 * 1000), 10)
+  ),
   /** Per-request timeout for Gemini generateContent (ms). */
   GEMINI_REQUEST_TIMEOUT_MS: Math.max(
     5000,
@@ -129,6 +138,22 @@ export const config = {
   IDEMPOTENCY_TTL_SECONDS: Math.max(60, parseInt(process.env.IDEMPOTENCY_TTL_SECONDS || '86400', 10)),
   /** Gems granted by POST /profile/me/daily-reward/claim (UTC once per day). */
   DAILY_REWARD_GEMS: Math.max(0, parseInt(process.env.DAILY_REWARD_GEMS || '5', 10)),
+  /** Gems per completed rewarded ad (POST /profile/me/rewarded-ad-bonus). */
+  REWARDED_AD_GEMS: Math.max(0, parseInt(process.env.REWARDED_AD_GEMS || '3', 10)),
+  /** Max rewarded-ad gem grants per user per UTC day. */
+  REWARDED_AD_MAX_PER_DAY: Math.max(0, parseInt(process.env.REWARDED_AD_MAX_PER_DAY || '8', 10)),
+  /** Password reset OTP validity (ms). */
+  PASSWORD_RESET_OTP_TTL_MS: Math.max(
+    60_000,
+    parseInt(process.env.PASSWORD_RESET_OTP_TTL_MS || String(10 * 60 * 1000), 10)
+  ),
+  /** Max failed OTP verify attempts per issued code. */
+  PASSWORD_RESET_MAX_ATTEMPTS: Math.max(1, parseInt(process.env.PASSWORD_RESET_MAX_ATTEMPTS || '5', 10)),
+  /** After OTP verified, window to call reset-password (ms). */
+  PASSWORD_RESET_VERIFY_WINDOW_MS: Math.max(
+    60_000,
+    parseInt(process.env.PASSWORD_RESET_VERIFY_WINDOW_MS || String(15 * 60 * 1000), 10)
+  ),
   /** Category / friend quizzes: max hearts (`users.lives_current` cap). */
   LIVES_MAX: Math.max(1, Math.min(15, parseInt(process.env.LIVES_MAX || '5', 10))),
   /** One heart every N milliseconds when below max (default 30 min). */

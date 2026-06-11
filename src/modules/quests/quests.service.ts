@@ -1,6 +1,11 @@
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { query } from '../../config/database';
+import { config } from '../../config/env';
+import { redisClient } from '../../config/redis';
+import { logger } from '../../config/logger';
 import { HttpError } from '../../utils/httpError';
 import { leaderboardService } from '../leaderboard/leaderboard.service';
+import { quizService } from '../quiz/quiz.service';
 import type { QuestDefinition, QuestProgressDto, QuestsOverviewDto } from './quests.types';
 
 export const QUEST_DEFINITIONS: QuestDefinition[] = [
@@ -71,8 +76,6 @@ export const QUEST_DEFINITIONS: QuestDefinition[] = [
     rewardGems: 10,
   },
 ];
-
-const BY_ID = new Map(QUEST_DEFINITIONS.map((q) => [q.id, q]));
 
 interface PeriodContext {
   pkDay: string;
@@ -184,6 +187,32 @@ async function countPracticeReviewsThisWeekUtc(userId: string): Promise<number> 
   return (r.rows[0] as { c: number }).c;
 }
 
+async function countCategoryQuizzesTodayUtc(userId: string, categoryId: string): Promise<number> {
+  const r = await query(
+    `
+    SELECT COUNT(*)::int AS c FROM quiz_sessions
+    WHERE user_id = $1
+      AND category_id = $2
+      AND COALESCE(is_practice_review, false) = false
+      AND (timezone('utc', completed_at::timestamp))::date = (timezone('utc', now()))::date
+    `,
+    [userId, categoryId]
+  );
+  return (r.rows[0] as { c: number }).c;
+}
+
+async function countBattleWinsTodayUtc(userId: string): Promise<number> {
+  const r = await query(
+    `
+    SELECT COUNT(*)::int AS c FROM live_battle_sessions
+    WHERE winner_user_id = $1
+      AND (timezone('utc', created_at::timestamp))::date = (timezone('utc', now()))::date
+    `,
+    [userId]
+  );
+  return (r.rows[0] as { c: number }).c;
+}
+
 async function loadClaims(userId: string, pkDay: string, pkWeek: string): Promise<Set<string>> {
   const r = await query(
     `SELECT quest_id, period_key FROM user_quest_claims
@@ -247,8 +276,170 @@ function currentForQuest(
   }
 }
 
+async function getDynamicQuestProgress(
+  userId: string,
+  metric: string,
+  categoryId?: string
+): Promise<number> {
+  switch (metric) {
+    case 'category_quiz':
+      if (!categoryId) return 0;
+      return countCategoryQuizzesTodayUtc(userId, categoryId);
+    case 'battle_win':
+      return countBattleWinsTodayUtc(userId);
+    case 'daily_challenge':
+      return countDailyChallengeTodayUtc(userId);
+    case 'any_quiz':
+      return countQuizzesTodayUtc(userId);
+    default:
+      return 0;
+  }
+}
+
+async function ensureAiQuestsCached(
+  userId: string,
+  targetExam: string,
+  userName: string
+): Promise<QuestDefinition[]> {
+  const cacheKey = `user:quests:${userId}`;
+  const cached = await redisClient.get(cacheKey);
+  if (cached) {
+    try {
+      return JSON.parse(cached) as QuestDefinition[];
+    } catch {
+      // ignore parse error
+    }
+  }
+
+  // Generate dynamic quests
+  let statsText = '';
+  try {
+    const stats = await quizService.getCategoryStats(userId);
+    if (stats && stats.categories && stats.categories.length > 0) {
+      statsText = stats.categories
+        .slice(0, 3)
+        .map((c) => `- ${c.categoryName} (ID: ${c.categoryId}): accuracy ${c.accuracy}%, played ${c.sessionsPlayed} sessions`)
+        .join('\n');
+    }
+  } catch (err) {
+    logger.warn(`Failed to fetch category stats for AI quest gen: ${err}`);
+  }
+
+  if (!statsText) {
+    try {
+      const cats = await query(`SELECT id, name FROM categories WHERE is_active = true LIMIT 3`);
+      statsText = cats.rows.map((c: any) => `- ${c.name} (ID: ${c.id}): new category`).join('\n');
+    } catch (err) {
+      logger.warn(`Failed to fetch categories for fallback AI quest gen: ${err}`);
+    }
+  }
+
+  let quests: QuestDefinition[] = [];
+
+  if (config.GEMINI_API_KEY) {
+    try {
+      const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
+      
+      const prompt = `You are the AI App Manager for QuizWala, a gamified exam prep quiz app for Indian students.
+The user is preparing for target exam: "${targetExam}".
+Their current weak subjects are:
+${statsText}
+
+Generate exactly 2 personalized DAILY study quests for this user.
+The quests can be:
+- "category_quiz": Complete a quiz in a specific category. The description should name the category, and categoryId must match the ID of the category.
+- "battle_win": Win a live 1v1 battle today.
+- "daily_challenge": Finish today's daily challenge.
+- "any_quiz": Complete any quiz.
+
+Format each quest with:
+- "id": a string starting with "ai_quest_" followed by a unique string.
+- "tab": "daily"
+- "iconEmoji": a relevant emoji.
+- "difficulty": "easy", "medium", or "hard".
+- "title": A highly engaging, short title in Hinglish or English (e.g. "Biology Powerup 🧪" or "Concept Builder").
+- "description": A motivating Hinglish or English description (e.g. "Solve 1 quiz in Physics to improve your score!").
+- "target": a number (usually 1 or 2).
+- "rewardXp": a number between 100 and 300.
+- "rewardGems": a number between 2 and 6.
+- "condition": {
+    "metric": "category_quiz" | "battle_win" | "daily_challenge" | "any_quiz",
+    "categoryId": string (the category ID, required if metric is category_quiz)
+  }
+
+Return ONLY a valid JSON array of these 2 objects, no extra text, no markdown.`;
+
+      const response = await model.generateContent(prompt);
+      let responseText = response.response.text().trim();
+      
+      if (responseText.startsWith('```')) {
+        responseText = responseText.replace(/^```[a-z]*\n?/i, '').replace(/```\s*$/i, '');
+      }
+      
+      const parsed = JSON.parse(responseText);
+      if (Array.isArray(parsed) && parsed.length === 2) {
+        quests = parsed as QuestDefinition[];
+      }
+    } catch (err) {
+      logger.error(`Gemini AI quest generation failed, using fallback: ${err}`);
+    }
+  }
+
+  if (quests.length === 0) {
+    quests = [
+      {
+        id: 'ai_quest_fallback_1',
+        tab: 'daily',
+        iconEmoji: '🔥',
+        difficulty: 'easy',
+        title: 'Daily Spotlight',
+        description: "Complete today's daily challenge to keep the streak going!",
+        target: 1,
+        rewardXp: 150,
+        rewardGems: 3,
+        condition: { metric: 'daily_challenge' }
+      },
+      {
+        id: 'ai_quest_fallback_2',
+        tab: 'daily',
+        iconEmoji: '⚔️',
+        difficulty: 'medium',
+        title: 'Battle Practice',
+        description: 'Win a live 1v1 battle arena quiz today!',
+        target: 1,
+        rewardXp: 200,
+        rewardGems: 4,
+        condition: { metric: 'battle_win' }
+      }
+    ];
+  }
+
+  // Cache in Redis until end of day
+  try {
+    const ctx = await loadPeriodContext();
+    const dayEndMs = new Date(ctx.dayEndIso).getTime();
+    const nowMs = Date.now();
+    const ttlSeconds = Math.max(60, Math.round((dayEndMs - nowMs) / 1000));
+    await redisClient.set(cacheKey, JSON.stringify(quests), { EX: ttlSeconds });
+  } catch (err) {
+    logger.warn(`Failed to cache AI quests in Redis: ${err}`);
+  }
+
+  return quests;
+}
+
 export async function getQuestsOverview(userId: string): Promise<QuestsOverviewDto> {
-  const ctx = await loadPeriodContext();
+  const userRes = await query(`SELECT name, target_exam FROM users WHERE id = $1`, [userId]);
+  const userRow = userRes.rows[0] as { name: string; target_exam: string | null } | undefined;
+  const userName = userRow?.name || 'Player';
+  const targetExam = userRow?.target_exam || 'general';
+
+  const [aiQuests, ctx] = await Promise.all([
+    ensureAiQuestsCached(userId, targetExam, userName),
+    loadPeriodContext()
+  ]);
+
   const [
     quizzesToday,
     dailyChallengeToday,
@@ -278,12 +469,23 @@ export async function getQuestsOverview(userId: string): Promise<QuestsOverviewD
     practiceWeek,
   };
 
-  const quests: QuestProgressDto[] = QUEST_DEFINITIONS.map((def) => {
+  const allDefinitions = [...QUEST_DEFINITIONS, ...aiQuests];
+
+  const quests: QuestProgressDto[] = [];
+  
+  for (const def of allDefinitions) {
     const pk = periodKeyFor(def, ctx);
-    const current = currentForQuest(def, metrics);
+    
+    let current = 0;
+    if (def.condition) {
+      current = await getDynamicQuestProgress(userId, def.condition.metric, def.condition.categoryId);
+    } else {
+      current = currentForQuest(def, metrics);
+    }
+
     const completed = current >= def.target;
     const claimed = isClaimed(claims, def.id, pk);
-    return {
+    quests.push({
       id: def.id,
       tab: def.tab,
       iconEmoji: def.iconEmoji,
@@ -298,8 +500,8 @@ export async function getQuestsOverview(userId: string): Promise<QuestsOverviewD
       completed,
       claimable: completed && !claimed,
       claimed,
-    };
-  });
+    });
+  }
 
   const dailyQuests = quests.filter((q) => q.tab === 'daily');
   const dailyDone = dailyQuests.filter((q) => q.completed).length;
@@ -322,8 +524,25 @@ export async function getQuestsOverview(userId: string): Promise<QuestsOverviewD
 export async function claimQuestReward(
   userId: string,
   questId: string
-): Promise<{ gemsGranted: number; xpGranted: number; newGems: number; newTotalScore: number }> {
-  const def = BY_ID.get(questId);
+): Promise<{ gemsGranted: number; xpGranted: number; newGems: number; newTotalScore: number; dopamineMessage: string }> {
+  
+  const userRes = await query(`SELECT name, target_exam, gems, total_score FROM users WHERE id = $1`, [userId]);
+  if (userRes.rows.length === 0) {
+    throw new HttpError(404, 'User not found');
+  }
+  const userRow = userRes.rows[0] as { name: string; target_exam: string | null; gems: number; total_score: number };
+  const userName = userRow.name;
+  const targetExam = userRow.target_exam || 'general';
+  const isIndian = ['neet', 'jee', 'ssc', 'upsc', 'placement'].includes(targetExam.toLowerCase());
+
+  let def: QuestDefinition | undefined;
+  if (questId.startsWith('ai_quest_')) {
+    const aiQuests = await ensureAiQuestsCached(userId, targetExam, userName);
+    def = aiQuests.find((q) => q.id === questId);
+  } else {
+    def = QUEST_DEFINITIONS.find((q) => q.id === questId);
+  }
+
   if (!def) {
     throw new HttpError(404, 'Unknown quest');
   }
@@ -331,7 +550,10 @@ export async function claimQuestReward(
   const ctx = await loadPeriodContext();
   const pk = periodKeyFor(def, ctx);
 
-  const metrics = await (async () => {
+  let current = 0;
+  if (def.condition) {
+    current = await getDynamicQuestProgress(userId, def.condition.metric, def.condition.categoryId);
+  } else {
     const [quizzesToday, dailyChallengeToday, streak, quizzesWeek, battleWinsWeek, practiceWeek] =
       await Promise.all([
         countQuizzesTodayUtc(userId),
@@ -341,10 +563,10 @@ export async function claimQuestReward(
         battleWinsThisWeek(userId),
         countPracticeReviewsThisWeekUtc(userId),
       ]);
-    return { quizzesToday, dailyChallengeToday, streak, quizzesWeek, battleWinsWeek, practiceWeek };
-  })();
+    const metrics = { quizzesToday, dailyChallengeToday, streak, quizzesWeek, battleWinsWeek, practiceWeek };
+    current = currentForQuest(def, metrics);
+  }
 
-  const current = currentForQuest(def, metrics);
   if (current < def.target) {
     throw new HttpError(409, 'Quest is not complete yet');
   }
@@ -354,8 +576,22 @@ export async function claimQuestReward(
     throw new HttpError(409, 'Reward already claimed');
   }
 
-  const xp = def.rewardXp;
-  const gems = def.rewardGems;
+  // Dopamine lucky multipliers
+  const roll = Math.random();
+  let gemsMultiplier = 1;
+  let xpMultiplier = 1;
+  let critLabel = '';
+
+  if (roll < 0.05) {
+    xpMultiplier = 3;
+    critLabel = 'triple_xp';
+  } else if (roll < 0.15) {
+    gemsMultiplier = 2;
+    critLabel = 'double_gems';
+  }
+
+  const xp = def.rewardXp * xpMultiplier;
+  const gems = def.rewardGems * gemsMultiplier;
 
   try {
     await query(
@@ -388,10 +624,59 @@ export async function claimQuestReward(
   );
   const ur = u.rows[0] as { gems: number; ts: number };
 
+  // Generate dynamic dopamine congrats message
+  let dopamineMessage = '';
+  if (config.GEMINI_API_KEY) {
+    try {
+      const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+      const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
+      
+      const prompt = `You are a motivating study coach for QuizWala app.
+The user "${userName}" has just completed the quest: "${def.title}".
+Their reward was: ${xp} XP and ${gems} Gems.
+${gemsMultiplier > 1 ? `They got a DOUBLE GEMS CRITICAL HIT!` : ''}
+${xpMultiplier > 1 ? `They got a TRIPLE XP CRITICAL HIT!` : ''}
+Target Exam: ${targetExam}
+
+Generate a short (1-2 sentences), highly exciting congratulations message to release dopamine.
+${isIndian ? `Use Hinglish (Hindi written in Latin script) or simple English with local exam context. Use emojis like 🔥, 🚀, 👑.` : `Use standard, highly motivational English. Use emojis.`}
+Return ONLY the message, no extra text, no markdown.`;
+
+      const response = await model.generateContent(prompt);
+      dopamineMessage = response.response.text().trim();
+      if (dopamineMessage.startsWith('```')) {
+        dopamineMessage = dopamineMessage.replace(/^```[a-z]*\n?/i, '').replace(/```\s*$/i, '');
+      }
+    } catch (err) {
+      logger.error(`Failed to generate dopamine message with Gemini: ${err}`);
+    }
+  }
+
+  if (!dopamineMessage) {
+    if (isIndian) {
+      if (critLabel === 'double_gems') {
+        dopamineMessage = `Arre wah, ${userName}! 😱 You got a DOUBLE GEMS CRITICAL HIT on ${def.title}! Keep grinding, ${targetExam.toUpperCase()} is calling! 🔥`;
+      } else if (critLabel === 'triple_xp') {
+        dopamineMessage = `Gazab performance, ${userName}! 🚀 You got a TRIPLE XP CRITICAL HIT on ${def.title}! Lead the leaderboard today! 👑`;
+      } else {
+        dopamineMessage = `Shabash, ${userName}! 👏 You completed ${def.title}! Keep this momentum up! 🔥`;
+      }
+    } else {
+      if (critLabel === 'double_gems') {
+        dopamineMessage = `Incredible job, ${userName}! 💎 You unlocked a DOUBLE GEMS CRITICAL HIT on ${def.title}! Keep it up! ⚡`;
+      } else if (critLabel === 'triple_xp') {
+        dopamineMessage = `Superb! 🚀 You unlocked a TRIPLE XP CRITICAL HIT on ${def.title}! Your rank is soaring! 👑`;
+      } else {
+        dopamineMessage = `Well done, ${userName}! 🎉 You completed ${def.title}! Keep up the great work! 👍`;
+      }
+    }
+  }
+
   return {
     gemsGranted: gems,
     xpGranted: xp,
     newGems: ur.gems,
     newTotalScore: ur.ts,
+    dopamineMessage,
   };
 }

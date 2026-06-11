@@ -18,6 +18,9 @@ type Metrics = {
   gamesPlayed: number;
   dailyChallengeCount: number;
   questClaims: number;
+  weeklyWinsGold: number;
+  weeklyWinsSilver: number;
+  weeklyWinsBronze: number;
 };
 
 async function safeQuestClaimCount(userId: string): Promise<number> {
@@ -32,7 +35,8 @@ async function safeQuestClaimCount(userId: string): Promise<number> {
 async function loadMetrics(userId: string): Promise<Metrics> {
   const [uRow, dcRow] = await Promise.all([
     query(
-      `SELECT u.total_score, u.current_streak, COALESCE(lb.total_quizzes, 0)::int AS games_played
+      `SELECT u.total_score, u.current_streak, COALESCE(lb.total_quizzes, 0)::int AS games_played,
+              u.weekly_wins_gold, u.weekly_wins_silver, u.weekly_wins_bronze
        FROM users u
        LEFT JOIN leaderboard lb ON lb.user_id = u.id
        WHERE u.id = $1`,
@@ -54,9 +58,19 @@ async function loadMetrics(userId: string): Promise<Metrics> {
       gamesPlayed: 0,
       dailyChallengeCount: 0,
       questClaims: 0,
+      weeklyWinsGold: 0,
+      weeklyWinsSilver: 0,
+      weeklyWinsBronze: 0,
     };
   }
-  const ur = uRow.rows[0] as { total_score: number; current_streak: number; games_played: number };
+  const ur = uRow.rows[0] as {
+    total_score: number;
+    current_streak: number;
+    games_played: number;
+    weekly_wins_gold: number;
+    weekly_wins_silver: number;
+    weekly_wins_bronze: number;
+  };
   const dc = (dcRow.rows[0] as { c: number }).c ?? 0;
   return {
     totalScore: Number(ur.total_score ?? 0),
@@ -64,6 +78,9 @@ async function loadMetrics(userId: string): Promise<Metrics> {
     gamesPlayed: Number(ur.games_played ?? 0),
     dailyChallengeCount: Number(dc ?? 0),
     questClaims,
+    weeklyWinsGold: Number(ur.weekly_wins_gold ?? 0),
+    weeklyWinsSilver: Number(ur.weekly_wins_silver ?? 0),
+    weeklyWinsBronze: Number(ur.weekly_wins_bronze ?? 0),
   };
 }
 
@@ -112,6 +129,27 @@ function buildAchievements(m: Metrics): AchievementDto[] {
       target: 10_000,
       icon: 'emoji_events',
     },
+    {
+      id: 'leaderboard_gold',
+      title: 'Weekly Champion',
+      description: 'Finish 1st place in the weekly study goal leaderboard.',
+      target: 1,
+      icon: 'emoji_events',
+    },
+    {
+      id: 'leaderboard_podium',
+      title: 'Podium Finisher',
+      description: 'Finish in the top 3 of the weekly leaderboard at least once.',
+      target: 1,
+      icon: 'rocket_launch',
+    },
+    {
+      id: 'leaderboard_legend',
+      title: 'Leaderboard Legend',
+      description: 'Finish in the top 3 of the weekly leaderboard 5 times.',
+      target: 5,
+      icon: 'bolt',
+    },
   ];
 
   return defs.map((d) => {
@@ -134,6 +172,15 @@ function buildAchievements(m: Metrics): AchievementDto[] {
         break;
       case 'score_milestone_neet':
         prog = m.totalScore;
+        break;
+      case 'leaderboard_gold':
+        prog = m.weeklyWinsGold;
+        break;
+      case 'leaderboard_podium':
+        prog = m.weeklyWinsGold + m.weeklyWinsSilver + m.weeklyWinsBronze;
+        break;
+      case 'leaderboard_legend':
+        prog = m.weeklyWinsGold + m.weeklyWinsSilver + m.weeklyWinsBronze;
         break;
       default:
         prog = 0;

@@ -1,10 +1,11 @@
 import { Response } from 'express';
-import { config } from '../../config/env';
+import { remoteConfigService } from '../config/remote-config.service';
 import { assertCanPlayCategoryQuiz } from '../profile/lives.service';
 import { AuthenticatedRequest } from '../../types';
 import { idempotencyHeader, readIdempotentJson, writeIdempotentJson } from '../../utils/idempotency.util';
 import { anonymousQuotaService } from './anonymous-quota.service';
 import { quizService } from './quiz.service';
+import { HttpError } from '../../utils/httpError';
 
 const IDEM_SUBMIT_PREFIX = 'idem:q:submit';
 const IDEM_SCORE_PREFIX = 'idem:q:score';
@@ -17,8 +18,9 @@ export async function getQuestions(req: AuthenticatedRequest, res: Response): Pr
     return;
   }
   if (!req.user) {
+    const economy = await remoteConfigService.getEffectiveEconomy();
     const done = await anonymousQuotaService.getCompletedCount(req.anonymousDeviceId!);
-    if (done >= config.ANONYMOUS_QUIZ_LIMIT) {
+    if (done >= economy.anonymousQuizLimit) {
       res.status(403).json({
         success: false,
         message: 'Please register to play more quizzes and unlock the full app.',
@@ -43,6 +45,7 @@ export async function submitQuiz(req: AuthenticatedRequest, res: Response): Prom
     timeTakenSeconds: number;
     isDailyChallenge?: boolean;
     practiceReview?: boolean;
+    xpBoosterUsed?: boolean;
   };
   const normalized = {
     ...body,
@@ -51,6 +54,7 @@ export async function submitQuiz(req: AuthenticatedRequest, res: Response): Prom
       selectedOption: a.selectedOption.toUpperCase(),
     })),
     practiceReview: body.practiceReview === true,
+    xpBoosterUsed: body.xpBoosterUsed === true,
   };
   const uid = req.user!.userId;
   const idem = idempotencyHeader(req);
@@ -102,7 +106,8 @@ export async function submitScore(req: AuthenticatedRequest, res: Response): Pro
     }
   }
   const done = await anonymousQuotaService.getCompletedCount(devId);
-  if (done >= config.ANONYMOUS_QUIZ_LIMIT) {
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  if (done >= economy.anonymousQuizLimit) {
     res.status(403).json({
       success: false,
       message: 'Please register to play more quizzes and unlock the full app.',
@@ -153,4 +158,34 @@ export async function getPracticeMistakes(req: AuthenticatedRequest, res: Respon
   const limit = Math.min(50, Math.max(1, parseInt(String(req.query.limit || '10'), 10)));
   const result = await quizService.getPracticeMistakes(req.user!.userId, limit);
   res.json(result);
+}
+
+export async function explainQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const questionId = String(req.params.questionId || '');
+  const { method } = req.body as { method?: 'gems' | 'ad' };
+  if (!questionId) {
+    res.status(400).json({ success: false, message: 'questionId is required' });
+    return;
+  }
+  try {
+    const result = await quizService.explainQuestion(req.user!.userId, questionId, method);
+    res.json(result);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ success: false, message: err.message });
+    } else {
+      res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+  }
+}
+
+export async function reportQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const questionId = String(req.params.questionId || '');
+  const { reason } = req.body as { reason?: string };
+  if (!questionId) {
+    res.status(400).json({ success: false, message: 'questionId is required' });
+    return;
+  }
+  await quizService.reportQuestion(req.user!.userId, questionId, reason || 'unspecified');
+  res.json({ success: true, message: 'Question reported successfully' });
 }

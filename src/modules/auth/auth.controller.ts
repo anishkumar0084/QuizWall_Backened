@@ -50,3 +50,25 @@ export async function getProfile(req: AuthenticatedRequest, res: Response): Prom
   const user = await authService.getProfile(req.user!.userId);
   res.json(user);
 }
+
+export async function forgotPassword(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { email } = req.body as { email: string };
+  await authService.sendForgotPasswordOtp(email);
+  res.json({ success: true, message: 'If that email is registered, an OTP has been sent.' });
+}
+
+export async function verifyOtp(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { email, otp } = req.body as { email: string; otp: string };
+  await authService.verifyForgotPasswordOtp(email, otp);
+  res.json({ success: true, message: 'OTP verified' });
+}
+
+export async function resetPassword(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { email, otp, newPassword } = req.body as {
+    email: string;
+    otp: string;
+    newPassword: string;
+  };
+  await authService.resetPasswordWithOtp(email, otp, newPassword);
+  res.json({ success: true, message: 'Password updated' });
+}

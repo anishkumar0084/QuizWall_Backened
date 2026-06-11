@@ -1,10 +1,7 @@
 import type { PoolClient } from 'pg';
 import { pool } from '../../config/database';
-import { config } from '../../config/env';
+import { remoteConfigService } from '../config/remote-config.service';
 import { HttpError } from '../../utils/httpError';
-
-const LIVES_CAP = config.LIVES_MAX;
-const REFILL_MS = config.LIFE_REFILL_MS;
 
 export type LivesSnapshot = {
   current: number;
@@ -19,14 +16,17 @@ function iso(d: Date | null): string | null {
   return d.toISOString();
 }
 
-function nextBoundaryAfter(cursorMs: number, slots: number): number {
-  return cursorMs + slots * REFILL_MS;
+function nextBoundaryAfter(cursorMs: number, slots: number, refillMs: number): number {
+  return cursorMs + slots * refillMs;
 }
 
 /**
  * Locked row reconcile: updates `users` and returns canonical snapshot with next refill ETA.
  */
 export async function reconcileLivesWithClient(client: PoolClient, userId: string): Promise<LivesSnapshot> {
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  const LIVES_CAP = economy.livesMax;
+  const REFILL_MS = economy.lifeRefillMs;
   const sel = await client.query<{
     lives_current: number | null;
     lives_refill_cursor: Date | null;
@@ -64,7 +64,7 @@ export async function reconcileLivesWithClient(client: PoolClient, userId: strin
     const add = Math.min(slots, LIVES_CAP - lives);
     if (add > 0) {
       lives += add;
-      cursorMs = nextBoundaryAfter(cursorMs, add);
+      cursorMs = nextBoundaryAfter(cursorMs, add, REFILL_MS);
       cursor = new Date(cursorMs);
     }
     if (lives >= LIVES_CAP) {
@@ -116,6 +116,8 @@ export async function assertCanPlayCategoryQuiz(userId: string): Promise<void> {
 
 /** After a heart-consuming quiz session (not daily / not practice mistakes). */
 export async function consumeOneLifeAfterQuiz(userId: string): Promise<void> {
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  const LIVES_CAP = economy.livesMax;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

@@ -1,0 +1,20 @@
+{
+  "watch": ["src"],
+  "ext": "ts,json",
+  "events": {
+    "restart": "node scripts/free-port.js"
+  },
+  "ignore": [
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "node_modules",
+    "dist",
+    "*.log",
+    "logs",
+    ".git",
+    "coverage",
+    "prisma"
+  ],
+  "exec": "ts-node src/server.ts",
+  "delay": 1000
+}
