@@ -3,7 +3,7 @@
  * Use this to apply new .sql files on existing databases, or to baseline a DB
  * that was created before schema_migrations existed.
  *
- * From quizwala-backend (with .env):
+ * From nebulaquiz-backend (with .env):
  *   npm run migrate              — apply pending migrations
  *   npm run migrate:baseline     — mark all files in database/migrations as applied (no SQL run)
  *

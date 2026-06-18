@@ -24,11 +24,11 @@ export function ensureCloudinaryForAvatarUpload(): void {
 }
 
 /**
- * Upload avatar to `quizwala/avatars/{userId}` (overwrite). Returns HTTPS URL stored on `users.avatar`.
+ * Upload avatar to `nebulaquiz/avatars/{userId}` (overwrite). Returns HTTPS URL stored on `users.avatar`.
  */
 export async function uploadUserAvatar(buffer: Buffer, userId: string): Promise<string> {
   ensureCloudinaryForAvatarUpload();
-  const publicId = `quizwala/avatars/${userId}`;
+  const publicId = `nebulaquiz/avatars/${userId}`;
   const result = await new Promise<{ secure_url?: string }>((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {

@@ -108,7 +108,7 @@ export async function createTestQuestion(
 
   const result = await pool.query(
     `INSERT INTO questions (category_id, question, option_a, option_b, option_c, option_d, correct_option, difficulty, language, source)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'en', 'test')
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'en', 'manual')
      RETURNING id, question`,
     [categoryId, data.question, data.optionA, data.optionB, data.optionC, data.optionD, data.correctOption, data.difficulty]
   );

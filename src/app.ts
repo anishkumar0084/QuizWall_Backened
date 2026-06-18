@@ -15,6 +15,7 @@ import { generalLimiter } from './middlewares/rateLimit.middleware';
 import { requestIdMiddleware } from './middlewares/requestId.middleware';
 import { performanceMonitoring } from './middlewares/performance.middleware';
 import { renderPrometheusMetrics } from './utils/metrics.util';
+import { initSentry, sentryRequestHandler, sentryTracingHandler, sentryErrorHandler } from './config/sentry';
 
 import authRoutes from './modules/auth/auth.routes';
 import categoriesRoutes from './modules/categories/categories.routes';
@@ -30,7 +31,12 @@ import paymentsRoutes from './modules/payments/payments.routes';
 import { razorpayWebhook } from './modules/payments/payments.webhook';
 import monetizationRoutes from './modules/monetization/monetization.routes';
 
+initSentry();
+
 const app = express();
+
+app.use(sentryRequestHandler());
+app.use(sentryTracingHandler());
 
 const corsOrigin =
   config.CORS_ORIGIN === '*'
@@ -119,7 +125,7 @@ app.get('/metrics', (_req, res) => {
 if (config.NODE_ENV !== 'production') {
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
     explorer: true,
-    customSiteTitle: 'QuizWala API Docs',
+    customSiteTitle: 'NebulaQuiz AI API Docs',
     customCss: '.swagger-ui .topbar { display: none }',
   }));
   app.get('/api-docs.json', (_req, res) => {
@@ -145,6 +151,7 @@ app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Not found' });
 });
 
+app.use(sentryErrorHandler());
 app.use(errorMiddleware);
 
 export default app;

@@ -198,7 +198,7 @@ Keep it detailed, engaging, and format it clearly with bullet points or paragrap
       return `Hey ${userName}, upgrade to premium to boost your ${targetExam} prep!`;
     }
     const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
-    const prompt = `Generate a personalized premium plan purchase nudge message for a user of our quiz app, QuizWala.
+    const prompt = `Generate a personalized premium plan purchase nudge message for a user of our quiz app, NebulaQuiz AI.
 User name: ${userName}
 Target Exam they are preparing for: ${targetExam}
 Weak Subject (if any): ${weakSubject || 'General'}

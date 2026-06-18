@@ -31,7 +31,7 @@ export async function ensureOptionalTables(): Promise<void> {
       admob_banner_unit_id TEXT NOT NULL DEFAULT '',
       admob_rewarded_unit_id TEXT NOT NULL DEFAULT '',
       admob_interstitial_unit_id TEXT NOT NULL DEFAULT '',
-      default_fcm_topic TEXT NOT NULL DEFAULT 'quizwala_general',
+      default_fcm_topic TEXT NOT NULL DEFAULT 'nebulaquiz_general',
       updated_at TIMESTAMPTZ DEFAULT NOW()
     );
   `);
@@ -463,10 +463,10 @@ export async function ensureOptionalTables(): Promise<void> {
   `);
   logger.info('Schema guard: suspicious_activity_logs ready');
 
-  // Seed QuizWala Bot user if not exists
+  // Seed NebulaQuiz AI Bot user if not exists
   await pool.query(`
     INSERT INTO users (id, name, email, password_hash, target_exam, role, is_active)
-    VALUES ('00000000-0000-0000-0000-000000000000', 'QuizWala Bot', 'bot@quizwala.com', '$2b$10$dummyhashplaceholderforbotuserdontuseit', 'general', 'user', true)
+    VALUES ('00000000-0000-0000-0000-000000000000', 'NebulaQuiz AI Bot', 'bot@nebulaquiz.com', '$2b$10$dummyhashplaceholderforbotuserdontuseit', 'general', 'user', true)
     ON CONFLICT (id) DO NOTHING;
   `);
   await pool.query(`
@@ -474,7 +474,7 @@ export async function ensureOptionalTables(): Promise<void> {
     VALUES ('00000000-0000-0000-0000-000000000000', 0, 0, 0, NULL)
     ON CONFLICT (user_id) DO NOTHING;
   `);
-  logger.info('Schema guard: QuizWala Bot user seeded');
+  logger.info('Schema guard: NebulaQuiz AI Bot user seeded');
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS question_reports (

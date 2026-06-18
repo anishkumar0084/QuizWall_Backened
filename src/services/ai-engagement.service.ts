@@ -122,14 +122,14 @@ export class AIEngagementService {
       let targetRoute = '/home/daily-quiz';
       
       if (hasPayments) {
-        prompt = `You are a copywriting expert for QuizWala, a gamified exam prep quiz app for Indian students.
+        prompt = `You are a copywriting expert for NebulaQuiz AI, a gamified exam prep quiz app for Indian students.
 We have premium subscription plans enabled (via Razorpay). Premium unlock gives: Unlimited questions, Detailed AI explanations for wrong answers, 2x XP, and no ads.
 Create a highly persuasive, urgent promotional banner to motivate students to upgrade to Premium/Pro.
 Keep it highly engaging, using Hinglish (Hindi written in Latin script) or simple English. Use emojis.
 Format your output ONLY as a JSON object with keys "title" (max 5 words) and "body" (max 15 words). Do not output markdown code blocks.`;
         targetRoute = '/home/subscription';
       } else {
-        prompt = `You are a copywriting expert for QuizWala, a gamified exam prep quiz app for Indian students.
+        prompt = `You are a copywriting expert for NebulaQuiz AI, a gamified exam prep quiz app for Indian students.
 Create a highly motivating study announcement or tips banner to encourage students to play today's Daily Quiz Challenge to keep their streak alive.
 Keep it highly engaging, using Hinglish (Hindi written in Latin script) or simple English. Use emojis.
 Format your output ONLY as a JSON object with keys "title" (max 5 words) and "body" (max 15 words). Do not output markdown code blocks.`;
@@ -202,7 +202,7 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
           
           let prompt = '';
           if (isIndian) {
-            prompt = `You are a study motivator coach for Indian students preparing for competitive exams on QuizWala app.
+            prompt = `You are a study motivator coach for Indian students preparing for competitive exams on NebulaQuiz AI app.
 Generate a short, personal push notification to motivate the user to open the app and solve today's challenge.
 User details:
 - Name: ${target.name}
@@ -211,7 +211,7 @@ User details:
 Keep it highly engaging, friendly, using Hinglish (Hindi written in Latin script) or simple English. Use emojis.
 Format your output ONLY as a JSON object with keys "title" (max 5 words) and "body" (max 15 words). Do not output markdown code blocks.`;
           } else {
-            prompt = `You are a study motivator coach for general knowledge quiz enthusiasts on QuizWala app.
+            prompt = `You are a study motivator coach for general knowledge quiz enthusiasts on NebulaQuiz AI app.
 Generate a short, personal push notification to motivate the user to open the app and solve today's quiz challenge.
 User details:
 - Name: ${target.name}
@@ -297,7 +297,7 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
           
           let prompt = '';
           if (isIndian) {
-            prompt = `You are a motivating study coach for Indian students preparing for competitive exams on QuizWala app.
+            prompt = `You are a motivating study coach for Indian students preparing for competitive exams on NebulaQuiz AI app.
 Generate a short, urgent push notification to warn the user that their active streak is about to break, urging them to solve today's challenge.
 User details:
 - Name: ${target.name}
@@ -306,7 +306,7 @@ User details:
 Keep it highly engaging, friendly, using Hinglish (Hindi written in Latin script) or simple English. Use emojis like 😱, 🚨, 🛡️.
 Format your output ONLY as a JSON object with keys "title" (max 5 words) and "body" (max 15 words). Do not output markdown code blocks.`;
           } else {
-            prompt = `You are a motivating study coach for users on QuizWala app.
+            prompt = `You are a motivating study coach for users on NebulaQuiz AI app.
 Generate a short, urgent push notification to warn the user that their active streak is about to expire, urging them to complete today's quiz.
 User details:
 - Name: ${target.name}

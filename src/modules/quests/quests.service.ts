@@ -341,7 +341,7 @@ async function ensureAiQuestsCached(
       const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
       
-      const prompt = `You are the AI App Manager for QuizWala, a gamified exam prep quiz app for Indian students.
+      const prompt = `You are the AI App Manager for NebulaQuiz AI, a gamified exam prep quiz app for Indian students.
 The user is preparing for target exam: "${targetExam}".
 Their current weak subjects are:
 ${statsText}
@@ -631,7 +631,7 @@ export async function claimQuestReward(
       const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
       const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
       
-      const prompt = `You are a motivating study coach for QuizWala app.
+      const prompt = `You are a motivating study coach for NebulaQuiz AI app.
 The user "${userName}" has just completed the quest: "${def.title}".
 Their reward was: ${xp} XP and ${gems} Gems.
 ${gemsMultiplier > 1 ? `They got a DOUBLE GEMS CRITICAL HIT!` : ''}

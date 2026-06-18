@@ -10,12 +10,12 @@ const options: swaggerJsdoc.Options = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: 'QuizWala API',
+      title: 'NebulaQuiz AI API',
       version: '1.0.0',
       description: 'AI-powered quiz application API with real-time battles, friend challenges, and adaptive learning',
       contact: {
-        name: 'QuizWala Team',
-        email: 'support@quizwala.com',
+        name: 'NebulaQuiz Team',
+        email: 'support@nebulaquiz.ai',
       },
       license: {
         name: 'MIT',
@@ -28,7 +28,7 @@ const options: swaggerJsdoc.Options = {
         description: 'Development server',
       },
       {
-        url: 'https://api.quizwala.com',
+        url: 'https://api.nebulaquiz.ai',
         description: 'Production server',
       },
     ],

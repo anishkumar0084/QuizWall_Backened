@@ -1,11 +1,11 @@
 /**
  * Admin panel ke liye user banata / purane user ko admin + naya password deta hai.
  *
- * quizwala-backend folder se chalao (wahan .env hona chahiye):
+ * nebulaquiz-backend folder se chalao (wahan .env hona chahiye):
  *   npm run create-admin -- <email> <password> [name]
  *
  * Example:
- *   npm run create-admin -- admin@quizwala.in Admin@123456 "Quiz Admin"
+ *   npm run create-admin -- admin@nebulaquiz.in Admin@123456 "Quiz Admin"
  */
 import * as dotenv from 'dotenv';
 
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
 
   if (!email || !password) {
     console.error('Usage: npm run create-admin -- <email> <password> [name]');
-    console.error('Example: npm run create-admin -- admin@quizwala.in Admin@123456');
+    console.error('Example: npm run create-admin -- admin@nebulaquiz.in Admin@123456');
     process.exitCode = 1;
     return;
   }

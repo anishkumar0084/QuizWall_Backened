@@ -4,7 +4,7 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 // Change these to set your Admin credentials
-const ADMIN_EMAIL = 'admin@quizwala.in';
+const ADMIN_EMAIL = 'admin@nebulaquiz.in';
 const ADMIN_PASSWORD = 'Admin@123456';
 const ADMIN_NAME = 'Quiz Admin';
 
@@ -18,7 +18,7 @@ async function main() {
     pool = new Pool({
       host: process.env.DB_HOST || '127.0.0.1',
       port: parseInt(process.env.DB_PORT || '5432', 10),
-      database: process.env.DB_NAME || 'quizwala_db',
+      database: process.env.DB_NAME || 'nebulaquiz_db',
       user: process.env.DB_USER || 'postgres',
       password: process.env.DB_PASSWORD,
     });

@@ -292,7 +292,7 @@ export async function postBroadcastNotification(req: AuthenticatedRequest, res: 
     return;
   }
   const row = await remoteConfigService.getRow();
-  const topicName = (topic || row.default_fcm_topic || 'quizwala_general').trim();
+  const topicName = (topic || row.default_fcm_topic || 'nebulaquiz_general').trim();
   const data: Record<string, string> = {};
   if (route?.trim()) {
     data.route = route.trim();

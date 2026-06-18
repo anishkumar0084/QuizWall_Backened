@@ -194,7 +194,7 @@ function defaultRow(): RemoteConfigRow {
     admob_banner_unit_id: '',
     admob_rewarded_unit_id: '',
     admob_interstitial_unit_id: '',
-    default_fcm_topic: 'quizwala_general',
+    default_fcm_topic: 'nebulaquiz_general',
     banner_ads_enabled: true,
     interstitial_ads_enabled: true,
     rewarded_ads_enabled: true,
@@ -305,7 +305,7 @@ export class RemoteConfigService {
       announcementTitle: row.announcement_title ?? '',
       announcementBody: row.announcement_body ?? '',
       announcementRoute: row.announcement_route ?? '',
-      defaultFcmTopic: row.default_fcm_topic ?? 'quizwala_general',
+      defaultFcmTopic: row.default_fcm_topic ?? 'nebulaquiz_general',
       payments: rowPaymentsPublic(row),
       updatedAt: updated,
     };

@@ -1,7 +1,7 @@
 {
-  "name": "quizwala-backend",
+  "name": "nebulaquiz-backend",
   "version": "1.0.0",
-  "description": "QuizWala AI Quiz App Backend",
+  "description": "NebulaQuiz AI AI Quiz App Backend",
   "main": "dist/server.js",
   "scripts": {
     "postinstall": "prisma generate",
@@ -20,7 +20,9 @@
     "test:watch": "vitest",
     "test:integration": "node scripts/run-integration-tests.mjs",
     "test:load": "node scripts/load-test.mjs",
+    "test:load-socket": "node scripts/load-test-socket.mjs",
     "create-admin": "ts-node src/scripts/create-admin.ts",
+    "create-tester": "ts-node src/scripts/create-tester.ts",
     "migrate": "ts-node src/scripts/migrate.ts",
     "migrate:baseline": "ts-node src/scripts/migrate.ts --baseline",
     "prisma:generate": "prisma generate",
@@ -29,6 +31,7 @@
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
     "@prisma/client": "^6.19.0",
+    "@sentry/node": "^10.58.0",
     "bcryptjs": "^2.4.3",
     "cloudinary": "^2.10.0",
     "compression": "^1.7.4",
@@ -64,6 +67,7 @@
     "@types/multer": "^2.1.0",
     "@types/node": "^20.10.0",
     "@types/pg": "^8.10.9",
+    "@types/socket.io-client": "^1.4.36",
     "@types/supertest": "^6.0.2",
     "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
@@ -72,6 +76,7 @@
     "eslint": "^9.15.0",
     "nodemon": "^3.0.2",
     "prisma": "^6.19.0",
+    "socket.io-client": "^4.8.3",
     "supertest": "^7.0.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.3.2",

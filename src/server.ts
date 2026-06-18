@@ -25,7 +25,7 @@ async function bootstrap(): Promise<void> {
   socketIoInstance = attachLiveBattle(httpServer);
 
   const server = httpServer.listen(config.PORT, '0.0.0.0', () => {
-    logger.info(`QuizWala API listening on 0.0.0.0:${config.PORT} (LAN + localhost)`);
+    logger.info(`NebulaQuiz AI API listening on 0.0.0.0:${config.PORT} (LAN + localhost)`);
     // Initialize automated AI user-engagement loop
     aiEngagementService.startAutomation();
   });

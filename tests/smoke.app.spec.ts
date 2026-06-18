@@ -32,4 +32,11 @@ describe('HTTP smoke', () => {
     expect(res.text).toContain('http_requests_total');
     expect(res.text).toContain('process_uptime_seconds');
   });
+
+  it('GET /v1/config/study-goals returns goals', async () => {
+    const res = await request(app).get('/v1/config/study-goals');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(Array.isArray(res.body.data)).toBe(true);
+  });
 });

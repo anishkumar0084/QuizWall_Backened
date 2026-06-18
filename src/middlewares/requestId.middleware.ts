@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-namespace */
 /**
  * Request ID middleware for distributed tracing and debugging.
  * Adds a unique ID to each request for correlation across logs.
