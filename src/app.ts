@@ -28,7 +28,7 @@ import battleRoutes from './modules/battle/battle.routes';
 import questsRoutes from './modules/quests/quests.routes';
 import searchRoutes from './modules/search/search.routes';
 import paymentsRoutes from './modules/payments/payments.routes';
-import { razorpayWebhook } from './modules/payments/payments.webhook';
+import { razorpayWebhook, revenuecatWebhook } from './modules/payments/payments.webhook';
 import monetizationRoutes from './modules/monetization/monetization.routes';
 
 initSentry();
@@ -53,6 +53,7 @@ app.use(
 );
 app.use(compression());
 app.post('/webhook/razorpay', express.raw({ type: 'application/json' }), razorpayWebhook);
+app.post('/webhook/revenuecat', revenuecatWebhook);
 app.use(express.json({ limit: '10mb' }));
 app.use(requestIdMiddleware);
 app.use(performanceMonitoring);

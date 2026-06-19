@@ -302,3 +302,74 @@ export async function getOrderStatus(userId: string, orderId: string): Promise<{
   };
 }
 
+export async function handleRevenueCatWebhook(body: any): Promise<void> {
+  const rcEvent = body.event;
+  if (!rcEvent) {
+    throw new HttpError(400, 'Invalid webhook payload structure');
+  }
+
+  const type = rcEvent.type;
+  const userId = rcEvent.app_user_id;
+  const productId = rcEvent.product_id;
+
+  logger.info('Processing RevenueCat webhook', { type, userId, productId });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // Verify if user exists
+    const userCheck = await client.query(`SELECT id FROM users WHERE id = $1`, [userId]);
+    if (userCheck.rows.length === 0) {
+      logger.warn('User from RevenueCat webhook not found in DB', { userId });
+      await client.query('COMMIT');
+      return;
+    }
+
+    if (type === 'NON_SUBSCRIPTION_PURCHASE') {
+      // Gems purchase
+      let gemsGranted = 0;
+      if (productId.includes('80')) {
+        gemsGranted = 80;
+      } else if (productId.includes('500')) {
+        gemsGranted = 500;
+      } else if (productId.includes('1200')) {
+        gemsGranted = 1200;
+      } else {
+        logger.warn('Unknown gems pack product ID', { productId });
+      }
+
+      if (gemsGranted > 0) {
+        await client.query(`UPDATE users SET gems = COALESCE(gems, 0) + $2 WHERE id = $1`, [userId, gemsGranted]);
+        logger.info('Gems granted to user via RevenueCat', { userId, gemsGranted });
+      }
+    } else if (
+      type === 'INITIAL_PURCHASE' ||
+      type === 'RENEWAL' ||
+      type === 'PRODUCT_CHANGE'
+    ) {
+      // Subscription activated or renewed
+      const premiumUntil = rcEvent.expiration_at_ms ? new Date(rcEvent.expiration_at_ms) : null;
+      await client.query(
+        `UPDATE users SET is_premium = true, premium_plan = $2, premium_until = $3 WHERE id = $1`,
+        [userId, 'premium', premiumUntil]
+      );
+      logger.info('Premium subscription activated/renewed via RevenueCat', { userId, premiumUntil });
+    } else if (type === 'CANCELLATION' || type === 'EXPIRATION') {
+      // Subscription cancelled or expired
+      await client.query(
+        `UPDATE users SET is_premium = false, premium_plan = NULL, premium_until = NULL WHERE id = $1`,
+        [userId]
+      );
+      logger.info('Premium subscription cancelled/expired via RevenueCat', { userId });
+    }
+
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+

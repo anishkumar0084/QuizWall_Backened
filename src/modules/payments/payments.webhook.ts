@@ -24,3 +24,18 @@ export async function razorpayWebhook(req: Request, res: Response): Promise<void
     });
   }
 }
+
+export async function revenuecatWebhook(req: Request, res: Response): Promise<void> {
+  try {
+    await paymentsService.handleRevenueCatWebhook(req.body);
+    res.json({ success: true });
+  } catch (e) {
+    logger.warn('RevenueCat webhook failed', {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    res.status(500).json({
+      success: false,
+      message: e instanceof Error ? e.message : 'Webhook error',
+    });
+  }
+}
