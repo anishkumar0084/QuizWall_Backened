@@ -12,6 +12,7 @@ services:
       - .env
     ports:
       - "3002:3000"
+    command: sh -c "node dist/scripts/migrate.js && node dist/server.js"
     depends_on:
       postgres:
         condition: service_healthy
