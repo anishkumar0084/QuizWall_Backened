@@ -14,6 +14,7 @@ RUN mkdir -p /app/logs && chown -R quizwala:nodejs /app/logs
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY package*.json ./
+COPY database ./database
 USER quizwala
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
