@@ -351,11 +351,15 @@ export async function handleRevenueCatWebhook(body: any): Promise<void> {
     ) {
       // Subscription activated or renewed
       const premiumUntil = rcEvent.expiration_at_ms ? new Date(rcEvent.expiration_at_ms) : null;
+      let planType = 'premium';
+      if (productId && typeof productId === 'string' && productId.toLowerCase().includes('pro')) {
+        planType = 'pro';
+      }
       await client.query(
         `UPDATE users SET is_premium = true, premium_plan = $2, premium_until = $3 WHERE id = $1`,
-        [userId, 'premium', premiumUntil]
+        [userId, planType, premiumUntil]
       );
-      logger.info('Premium subscription activated/renewed via RevenueCat', { userId, premiumUntil });
+      logger.info(`${planType.toUpperCase()} subscription activated/renewed via RevenueCat`, { userId, premiumUntil });
     } else if (type === 'CANCELLATION' || type === 'EXPIRATION') {
       // Subscription cancelled or expired
       await client.query(
