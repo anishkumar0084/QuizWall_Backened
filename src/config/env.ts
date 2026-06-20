@@ -63,7 +63,7 @@ if (isProduction && !googleOAuthFromEnv) {
 }
 /** Web client ID from Google Cloud Console (OAuth 2.0). Public; must match Flutter/google-services. */
 const GOOGLE_OAUTH_CLIENT_ID =
-  googleOAuthFromEnv || '297306013345-l619hcfjikssdifrpba3g7l1kvepj36l.apps.googleusercontent.com';
+  googleOAuthFromEnv || '461324171939-ccj54tv7f3328t66g2bsbi7531orbgih.apps.googleusercontent.com';
 
 export const config = {
   NODE_ENV: process.env.NODE_ENV || 'development',
