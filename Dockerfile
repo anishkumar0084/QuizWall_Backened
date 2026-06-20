@@ -10,7 +10,7 @@ RUN npx tsc
 FROM node:20-alpine AS production
 WORKDIR /app
 RUN addgroup -g 1001 -S nodejs && adduser -S quizwala -u 1001
-RUN mkdir -p /app/logs && chown -R quizwala:nodejs /app/logs
+RUN mkdir -p /app/logs /app/data && chown -R quizwala:nodejs /app/logs /app/data
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY package*.json ./
