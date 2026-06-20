@@ -73,7 +73,23 @@ export async function getNudge(userId: string) {
   istStartOfDay.setHours(0, 0, 0, 0);
   const utcStartOfDay = new Date(istStartOfDay.getTime() - 3600000 * istOffset);
 
-  // Check today's questions limit (20 questions/day limit for free users)
+  const istTime = new Date(utc + 3600000 * istOffset);
+  const istDateString = istTime.toISOString().split('T')[0];
+
+  // Fetch today's purchased extra limits
+  const extraLimitsRes = await query<{ extra_questions: number; extra_battles: number }>(
+    `SELECT extra_questions, extra_battles 
+     FROM user_daily_purchased_limits 
+     WHERE user_id = $1 AND date = $2`,
+    [userId, istDateString]
+  );
+  const extraQuestions = Number(extraLimitsRes.rows[0]?.extra_questions || 0);
+  const extraBattles = Number(extraLimitsRes.rows[0]?.extra_battles || 0);
+
+  const allowedQuestions = 20 + extraQuestions;
+  const allowedBattles = 2 + extraBattles;
+
+  // Check today's questions limit
   const todayQuestionsRes = await query<{ sum: string | null }>(
     `SELECT SUM(total_questions) as sum 
      FROM quiz_sessions 
@@ -81,7 +97,7 @@ export async function getNudge(userId: string) {
     [userId, utcStartOfDay]
   );
   const questionsPlayedToday = parseInt(todayQuestionsRes.rows[0]?.sum || '0', 10);
-  if (questionsPlayedToday >= 20) {
+  if (questionsPlayedToday >= allowedQuestions) {
     return { 
       action: 'trigger_limit_block', 
       limitType: 'questions',
@@ -89,7 +105,7 @@ export async function getNudge(userId: string) {
     };
   }
 
-  // Check today's battles limit (2 battles/day limit for free users)
+  // Check today's battles limit
   const todayBattlesRes = await query<{ count: string }>(
     `SELECT COUNT(*) as count 
      FROM live_battle_sessions 
@@ -97,7 +113,7 @@ export async function getNudge(userId: string) {
     [userId, utcStartOfDay]
   );
   const battlesPlayedToday = parseInt(todayBattlesRes.rows[0]?.count || '0', 10);
-  if (battlesPlayedToday >= 2) {
+  if (battlesPlayedToday >= allowedBattles) {
     return { 
       action: 'trigger_limit_block', 
       limitType: 'battles',
@@ -106,7 +122,6 @@ export async function getNudge(userId: string) {
   }
 
   // Calculate IST (UTC+5:30) for Streak Savior
-  const istTime = new Date(utc + 3600000 * istOffset);
   const istHour = istTime.getHours();
 
   let playedToday = false;

@@ -180,5 +180,53 @@ describe.skipIf(!integrationEnabled)('ShopService', () => {
       const userAfter = await pool.query('SELECT gems FROM users WHERE id = $1', [user.id]);
       expect(userAfter.rows[0].gems).toBe(0);
     });
+
+    it('should purchase extra_questions_pack and write to user_daily_purchased_limits', async () => {
+      const user = await createTestUser({ gems: 50 });
+
+      const result = await purchaseShopItem(user.id, 'extra_questions_pack');
+
+      expect(result.gems).toBe(40); // 50 - 10
+
+      // Calculate current IST date string (YYYY-MM-DD)
+      const now = new Date();
+      const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+      const istOffset = 5.5;
+      const istTime = new Date(utc + 3600000 * istOffset);
+      const istDateString = istTime.toISOString().split('T')[0];
+
+      // Verify limits table
+      const limitsQuery = await pool.query(
+        'SELECT extra_questions, extra_battles FROM user_daily_purchased_limits WHERE user_id = $1 AND date = $2',
+        [user.id, istDateString]
+      );
+      expect(limitsQuery.rows.length).toBe(1);
+      expect(limitsQuery.rows[0].extra_questions).toBe(10);
+      expect(limitsQuery.rows[0].extra_battles).toBe(0);
+    });
+
+    it('should purchase extra_battles_pack and write to user_daily_purchased_limits', async () => {
+      const user = await createTestUser({ gems: 50 });
+
+      const result = await purchaseShopItem(user.id, 'extra_battles_pack');
+
+      expect(result.gems).toBe(35); // 50 - 15
+
+      // Calculate current IST date string (YYYY-MM-DD)
+      const now = new Date();
+      const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+      const istOffset = 5.5;
+      const istTime = new Date(utc + 3600000 * istOffset);
+      const istDateString = istTime.toISOString().split('T')[0];
+
+      // Verify limits table
+      const limitsQuery = await pool.query(
+        'SELECT extra_questions, extra_battles FROM user_daily_purchased_limits WHERE user_id = $1 AND date = $2',
+        [user.id, istDateString]
+      );
+      expect(limitsQuery.rows.length).toBe(1);
+      expect(limitsQuery.rows[0].extra_questions).toBe(0);
+      expect(limitsQuery.rows[0].extra_battles).toBe(2);
+    });
   });
 });

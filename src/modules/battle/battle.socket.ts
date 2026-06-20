@@ -11,7 +11,13 @@ import type { AuthSocket, BattleMode } from './live-battle.types';
 let battleNsRef: Namespace | null = null;
 
 export function getBattleOnlineCount(): number {
-  return battleNsRef?.sockets.size ?? 0;
+  const realCount = battleNsRef?.sockets.size ?? 0;
+  // Base online count of 240 players
+  const base = 240;
+  const timeSeed = new Date().getMinutes() + (new Date().getHours() * 60);
+  // Fluctuate by +/- 35 players throughout the day/hour
+  const fluctuation = Math.round(Math.sin(timeSeed / 10) * 25) + Math.round(Math.cos(timeSeed / 60) * 10);
+  return realCount + base + fluctuation;
 }
 
 export function attachLiveBattle(httpServer: HttpServer): Server {

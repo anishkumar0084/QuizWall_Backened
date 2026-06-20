@@ -9,9 +9,14 @@ export type ShopItemId =
   | 'fifty_fifty'
   | 'time_freeze'
   | 'xp_booster'
-  | 'streak_shield';
+  | 'streak_shield'
+  | 'extra_questions_pack'
+  | 'extra_battles_pack';
 
-export type PowerUpItemId = Exclude<ShopItemId, 'lives_refill'>;
+export type PowerUpItemId = Exclude<
+  ShopItemId,
+  'lives_refill' | 'extra_questions_pack' | 'extra_battles_pack'
+>;
 
 export type InventorySnapshot = {
   fiftyFifty: number;
@@ -29,6 +34,8 @@ const CATALOG: Record<
   time_freeze: { gemCost: 10, invColumn: 'timeFreeze' },
   xp_booster: { gemCost: 30, invColumn: 'xpBooster' },
   streak_shield: { gemCost: 25, invColumn: 'streakShield' },
+  extra_questions_pack: { gemCost: 10 },
+  extra_battles_pack: { gemCost: 15 },
 };
 
 const COLUMN_MAP: Record<keyof InventorySnapshot, string> = {
@@ -43,7 +50,12 @@ function isShopItemId(v: string): v is ShopItemId {
 }
 
 function isPowerUpItemId(v: string): v is PowerUpItemId {
-  return v !== 'lives_refill' && isShopItemId(v);
+  return (
+    v !== 'lives_refill' &&
+    v !== 'extra_questions_pack' &&
+    v !== 'extra_battles_pack' &&
+    isShopItemId(v)
+  );
 }
 
 async function ensureInventoryRow(client: PoolClient, userId: string): Promise<void> {
@@ -110,6 +122,27 @@ export async function purchaseShopItem(
       await client.query(
         `UPDATE users SET lives_current = $2, lives_refill_cursor = NULL, updated_at = NOW() WHERE id = $1`,
         [userId, economy.livesMax]
+      );
+    } else if (itemId === 'extra_questions_pack' || itemId === 'extra_battles_pack') {
+      const isQuestions = itemId === 'extra_questions_pack';
+      const incQuestions = isQuestions ? 10 : 0;
+      const incBattles = isQuestions ? 0 : 2;
+
+      // Calculate current IST date string (YYYY-MM-DD)
+      const now = new Date();
+      const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+      const istOffset = 5.5;
+      const istTime = new Date(utc + 3600000 * istOffset);
+      const istDateString = istTime.toISOString().split('T')[0];
+
+      await client.query(
+        `INSERT INTO user_daily_purchased_limits (user_id, date, extra_questions, extra_battles)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id, date) DO UPDATE SET
+           extra_questions = user_daily_purchased_limits.extra_questions + $3,
+           extra_battles = user_daily_purchased_limits.extra_battles + $4,
+           updated_at = NOW()`,
+        [userId, istDateString, incQuestions, incBattles]
       );
     } else if (item.invColumn) {
       await ensureInventoryRow(client, userId);

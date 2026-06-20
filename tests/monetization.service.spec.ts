@@ -221,5 +221,61 @@ describe('MonetizationService - Unit Tests', () => {
       const nudge = await getNudge('user-id');
       expect(nudge.action).toBe('none');
     });
+
+    it('should allow more than 20 questions if user purchased extra questions limit', async () => {
+      const mockQuery = query as any;
+
+      mockQuery.mockImplementation((sql: string, params?: any[]) => {
+        const sqlNormalized = sql.replace(/\s+/g, ' ').trim();
+        if (sqlNormalized.includes('SELECT name, is_premium')) {
+          return Promise.resolve({
+            rows: [{ name: 'Amit', is_premium: false, target_exam: 'neet', current_streak: 0, last_played_at: null, purchase_intent_score: 10, last_nudge_at: null, created_at: new Date('2026-06-01') }],
+          });
+        }
+        if (sqlNormalized.includes('SELECT extra_questions, extra_battles')) {
+          return Promise.resolve({
+            rows: [{ extra_questions: 10, extra_battles: 0 }],
+          });
+        }
+        if (sqlNormalized.includes('SELECT SUM(total_questions)')) {
+          return Promise.resolve({ rows: [{ sum: '25' }] }); // Played 25, allowed is 20 + 10 = 30 -> no block
+        }
+        if (sqlNormalized.includes('SELECT COUNT(*) as count FROM live_battle_sessions')) {
+          return Promise.resolve({ rows: [{ count: '0' }] });
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const nudge = await getNudge('user-id');
+      expect(nudge.action).toBe('trigger_ads'); // No block, falls back to ads
+    });
+
+    it('should allow more than 2 battles if user purchased extra battles limit', async () => {
+      const mockQuery = query as any;
+
+      mockQuery.mockImplementation((sql: string, params?: any[]) => {
+        const sqlNormalized = sql.replace(/\s+/g, ' ').trim();
+        if (sqlNormalized.includes('SELECT name, is_premium')) {
+          return Promise.resolve({
+            rows: [{ name: 'Amit', is_premium: false, target_exam: 'neet', current_streak: 0, last_played_at: null, purchase_intent_score: 10, last_nudge_at: null, created_at: new Date('2026-06-01') }],
+          });
+        }
+        if (sqlNormalized.includes('SELECT extra_questions, extra_battles')) {
+          return Promise.resolve({
+            rows: [{ extra_questions: 0, extra_battles: 2 }],
+          });
+        }
+        if (sqlNormalized.includes('SELECT SUM(total_questions)')) {
+          return Promise.resolve({ rows: [{ sum: '0' }] });
+        }
+        if (sqlNormalized.includes('SELECT COUNT(*) as count FROM live_battle_sessions')) {
+          return Promise.resolve({ rows: [{ count: '3' }] }); // Played 3, allowed is 2 + 2 = 4 -> no block
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const nudge = await getNudge('user-id');
+      expect(nudge.action).toBe('trigger_ads'); // No block, falls back to ads
+    });
   });
 });
