@@ -301,6 +301,25 @@ export async function postBroadcastNotification(req: AuthenticatedRequest, res: 
   success(res, { messageId, topic: topicName }, 'Notification sent');
 }
 
+export async function postUserNotification(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { userId, title, body, route } = req.body as {
+    userId?: string;
+    title?: string;
+    body?: string;
+    route?: string;
+  };
+  if (!userId?.trim() || !title?.trim() || !body?.trim()) {
+    res.status(400).json({ success: false, message: 'userId, title and body required' });
+    return;
+  }
+  const data: Record<string, string> = {};
+  if (route?.trim()) {
+    data.route = route.trim();
+  }
+  await fcmAdmin.sendNotificationToUser(userId.trim(), title.trim(), body.trim(), data);
+  success(res, null, 'Notification sent to user');
+}
+
 export async function getSuspiciousLogs(req: AuthenticatedRequest, res: Response): Promise<void> {
   const page = Math.max(1, parseInt(String(req.query.page || '1'), 10));
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '20'), 10)));

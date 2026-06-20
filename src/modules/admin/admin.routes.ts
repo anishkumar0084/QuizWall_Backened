@@ -32,6 +32,7 @@ r.put('/settings/remote-config', ctrl.putRemoteSettings);
 r.post('/settings/firebase-credentials', ctrl.postFirebaseCredentials);
 r.get('/settings/firebase-status', ctrl.getFirebaseStatus);
 r.post('/notifications/broadcast', ctrl.postBroadcastNotification);
+r.post('/notifications/user', ctrl.postUserNotification);
 r.get('/questions', ctrl.listQuestions);
 r.post('/questions', createQuestionValidator, validate, ctrl.createQuestion);
 r.put('/questions/:id', updateQuestionValidator, validate, ctrl.updateQuestion);
