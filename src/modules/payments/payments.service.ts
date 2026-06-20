@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import { pool, query } from '../../config/database';
-import { logger } from '../../utils/logger';
+import { logger } from '../../config/logger';
 import { remoteConfigService } from '../config/remote-config.service';
 import { HttpError } from '../../utils/httpError';
 import type {
