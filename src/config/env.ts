@@ -167,4 +167,23 @@ export const config = {
   CLOUDINARY_API_KEY: (process.env.CLOUDINARY_API_KEY || '').trim(),
   CLOUDINARY_API_SECRET: (process.env.CLOUDINARY_API_SECRET || '').trim(),
   SENTRY_DSN: (process.env.SENTRY_DSN || '').trim(),
+
+  /** Global rate limit (general endpoints) */
+  RATE_LIMIT_GENERAL_WINDOW_MS: Math.max(
+    10_000,
+    parseInt(process.env.RATE_LIMIT_GENERAL_WINDOW_MS || String(15 * 60 * 1000), 10)
+  ),
+  RATE_LIMIT_GENERAL_MAX: Math.max(
+    1,
+    parseInt(process.env.RATE_LIMIT_GENERAL_MAX || (isProduction ? '1000' : '2000'), 10)
+  ),
+  /** Auth endpoints rate limit (prevents brute-force) */
+  RATE_LIMIT_AUTH_WINDOW_MS: Math.max(
+    10_000,
+    parseInt(process.env.RATE_LIMIT_AUTH_WINDOW_MS || String(15 * 60 * 1000), 10)
+  ),
+  RATE_LIMIT_AUTH_MAX: Math.max(
+    1,
+    parseInt(process.env.RATE_LIMIT_AUTH_MAX || '60', 10)
+  ),
 };

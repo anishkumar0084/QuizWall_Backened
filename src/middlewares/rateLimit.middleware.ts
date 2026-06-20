@@ -5,16 +5,16 @@ import { AuthenticatedRequest } from '../types';
 const msg = { success: false, message: 'Too many requests, please try again later.' };
 
 export const generalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: config.NODE_ENV === 'production' ? 100 : 2000,
+  windowMs: config.RATE_LIMIT_GENERAL_WINDOW_MS,
+  max: config.RATE_LIMIT_GENERAL_MAX,
   standardHeaders: true,
   legacyHeaders: false,
   message: msg,
 });
 
 export const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
+  windowMs: config.RATE_LIMIT_AUTH_WINDOW_MS,
+  max: config.RATE_LIMIT_AUTH_MAX,
   standardHeaders: true,
   legacyHeaders: false,
   message: msg,

@@ -34,6 +34,7 @@ import monetizationRoutes from './modules/monetization/monetization.routes';
 initSentry();
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(sentryRequestHandler());
 app.use(sentryTracingHandler());
