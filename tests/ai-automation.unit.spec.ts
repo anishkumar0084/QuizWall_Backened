@@ -56,7 +56,7 @@ vi.mock('@google/generative-ai', () => {
                     rewardGems: 4,
                     condition: {
                       metric: 'category_quiz',
-                      categoryId: 'chemistry-cat-id',
+                      categoryId: '8d5811f5-d893-4701-b27c-9c4077ae94fd',
                     },
                   },
                   {
@@ -150,7 +150,7 @@ describe('AI Automation & Dopamine Engagement - Unit Tests', () => {
           rewardGems: 4,
           condition: {
             metric: 'category_quiz',
-            categoryId: 'chemistry-cat-id',
+            categoryId: '8d5811f5-d893-4701-b27c-9c4077ae94fd',
           },
         }
       ]));

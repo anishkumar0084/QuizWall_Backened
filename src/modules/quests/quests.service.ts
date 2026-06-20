@@ -281,9 +281,10 @@ async function getDynamicQuestProgress(
   metric: string,
   categoryId?: string
 ): Promise<number> {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   switch (metric) {
     case 'category_quiz':
-      if (!categoryId) return 0;
+      if (!categoryId || !uuidRegex.test(categoryId)) return 0;
       return countCategoryQuizzesTodayUtc(userId, categoryId);
     case 'battle_win':
       return countBattleWinsTodayUtc(userId);
@@ -378,8 +379,41 @@ Return ONLY a valid JSON array of these 2 objects, no extra text, no markdown.`;
       }
       
       const parsed = JSON.parse(responseText);
-      if (Array.isArray(parsed) && parsed.length === 2) {
-        quests = parsed as QuestDefinition[];
+      if (Array.isArray(parsed)) {
+        const validatedQuests: QuestDefinition[] = [];
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+        for (const q of parsed) {
+          if (!q || typeof q !== 'object') continue;
+          if (typeof q.id !== 'string' || !q.id.startsWith('ai_quest_')) continue;
+          if (q.tab !== 'daily') continue;
+          if (typeof q.title !== 'string' || typeof q.description !== 'string') continue;
+          if (typeof q.target !== 'number' || q.target <= 0) continue;
+          
+          if (q.condition && typeof q.condition === 'object') {
+            const metric = q.condition.metric;
+            if (!['category_quiz', 'battle_win', 'daily_challenge', 'any_quiz'].includes(metric)) {
+              continue;
+            }
+            if (metric === 'category_quiz') {
+              const catId = q.condition.categoryId;
+              if (typeof catId !== 'string' || !uuidRegex.test(catId)) {
+                logger.warn(`AI generated invalid category UUID: ${catId}`);
+                continue;
+              }
+            }
+          } else {
+            continue;
+          }
+          
+          validatedQuests.push(q as QuestDefinition);
+        }
+        
+        if (validatedQuests.length === 2) {
+          quests = validatedQuests;
+        } else {
+          logger.warn(`AI quest validation failed: expected 2 valid quests, got ${validatedQuests.length}`);
+        }
       }
     } catch (err) {
       logger.error(`Gemini AI quest generation failed, using fallback: ${err}`);
