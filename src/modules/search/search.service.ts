@@ -101,6 +101,15 @@ async function searchPlayers(
        FROM leaderboard lb
        INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
        WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($3::text))
+         AND NOT (
+           u.role IN ('admin', 'test', 'tester')
+           OR u.email ILIKE '%test%'
+           OR u.email ILIKE '%example.com%'
+           OR u.email = 'bot@nebulaquiz.com'
+           OR u.name ILIKE '%test%'
+           OR u.name ILIKE '%tester%'
+           OR u.name ILIKE '%Load Player%'
+         )
      )
      SELECT u.id,
             u.name,
@@ -115,6 +124,15 @@ async function searchPlayers(
        AND u.id <> $4::uuid
        AND u.name ILIKE $1
        AND LOWER(TRIM(u.target_exam)) = LOWER(TRIM($3::text))
+       AND NOT (
+         u.role IN ('admin', 'test', 'tester')
+         OR u.email ILIKE '%test%'
+         OR u.email ILIKE '%example.com%'
+         OR u.email = 'bot@nebulaquiz.com'
+         OR u.name ILIKE '%test%'
+         OR u.name ILIKE '%tester%'
+         OR u.name ILIKE '%Load Player%'
+       )
      ORDER BY u.total_score DESC NULLS LAST, u.name ASC
      LIMIT $2`,
     [like, limit, goal, viewerId]
@@ -241,12 +259,30 @@ export async function getPublicUserProfile(userId: string): Promise<PublicUserPr
        FROM leaderboard lb
        INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
        WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($2::text))
+         AND NOT (
+           u.role IN ('admin', 'test', 'tester')
+           OR u.email ILIKE '%test%'
+           OR u.email ILIKE '%example.com%'
+           OR u.email = 'bot@nebulaquiz.com'
+           OR u.name ILIKE '%test%'
+           OR u.name ILIKE '%tester%'
+           OR u.name ILIKE '%Load Player%'
+         )
      )
      SELECT rank,
             (SELECT COUNT(*)::int
              FROM leaderboard lb2
              INNER JOIN users u2 ON u2.id = lb2.user_id AND u2.is_active = true
-             WHERE LOWER(TRIM(u2.target_exam)) = LOWER(TRIM($2::text))) AS total_players
+             WHERE LOWER(TRIM(u2.target_exam)) = LOWER(TRIM($2::text))
+               AND NOT (
+                 u2.role IN ('admin', 'test', 'tester')
+                 OR u2.email ILIKE '%test%'
+                 OR u2.email ILIKE '%example.com%'
+                 OR u2.email = 'bot@nebulaquiz.com'
+                 OR u2.name ILIKE '%test%'
+                 OR u2.name ILIKE '%tester%'
+                 OR u2.name ILIKE '%Load Player%'
+               )) AS total_players
      FROM ranked
      WHERE user_id = $1::uuid`,
     [userId, goal]

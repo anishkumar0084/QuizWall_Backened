@@ -31,6 +31,15 @@ async function checkAndNotifyOvertakes(userId: string, prevScore: number, newSco
        FROM leaderboard lb
        INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
        WHERE u.target_exam = $1 AND lb.user_id != $2
+         AND NOT (
+           u.role IN ('admin', 'test', 'tester')
+           OR u.email ILIKE '%test%'
+           OR u.email ILIKE '%example.com%'
+           OR u.email = 'bot@nebulaquiz.com'
+           OR u.name ILIKE '%test%'
+           OR u.name ILIKE '%tester%'
+           OR u.name ILIKE '%Load Player%'
+         )
          AND lb.total_score > $3 AND lb.total_score <= $4
        ORDER BY lb.total_score DESC
        LIMIT 3`,
@@ -138,6 +147,15 @@ export class LeaderboardService {
          FROM leaderboard lb
          INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
          WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($2::text))
+           AND NOT (
+             u.role IN ('admin', 'test', 'tester')
+             OR u.email ILIKE '%test%'
+             OR u.email ILIKE '%example.com%'
+             OR u.email = 'bot@nebulaquiz.com'
+             OR u.name ILIKE '%test%'
+             OR u.name ILIKE '%tester%'
+             OR u.name ILIKE '%Load Player%'
+           )
        )
        SELECT rank, user_id, name, avatar, total_score, total_quizzes
        FROM ranked
@@ -169,7 +187,16 @@ export class LeaderboardService {
       `SELECT COUNT(*)::int AS c
        FROM leaderboard lb
        INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
-       WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($1::text))`,
+       WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($1::text))
+         AND NOT (
+           u.role IN ('admin', 'test', 'tester')
+           OR u.email ILIKE '%test%'
+           OR u.email ILIKE '%example.com%'
+           OR u.email = 'bot@nebulaquiz.com'
+           OR u.name ILIKE '%test%'
+           OR u.name ILIKE '%tester%'
+           OR u.name ILIKE '%Load Player%'
+         )`,
       [goalSlug]
     );
     const count = (totalPlayers.rows[0] as { c: number }).c;
@@ -187,6 +214,15 @@ export class LeaderboardService {
          FROM leaderboard lb
          INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
          WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($2::text))
+           AND NOT (
+             u.role IN ('admin', 'test', 'tester')
+             OR u.email ILIKE '%test%'
+             OR u.email ILIKE '%example.com%'
+             OR u.email = 'bot@nebulaquiz.com'
+             OR u.name ILIKE '%test%'
+             OR u.name ILIKE '%tester%'
+             OR u.name ILIKE '%Load Player%'
+           )
        )
        SELECT rank, user_id, name, avatar, total_score, total_quizzes FROM ranked WHERE user_id = $1`,
       [userId, goalSlug]
@@ -212,6 +248,15 @@ export class LeaderboardService {
          FROM leaderboard lb
          INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
          WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($2::text))
+           AND NOT (
+             u.role IN ('admin', 'test', 'tester')
+             OR u.email ILIKE '%test%'
+             OR u.email ILIKE '%example.com%'
+             OR u.email = 'bot@nebulaquiz.com'
+             OR u.name ILIKE '%test%'
+             OR u.name ILIKE '%tester%'
+             OR u.name ILIKE '%Load Player%'
+           )
        )
        SELECT user_id, name, total_score, rank
        FROM pool

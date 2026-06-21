@@ -229,12 +229,16 @@ export class AuthService {
       throw new HttpError(401, 'Refresh token expired');
     }
     const { userId } = verifyRefreshToken(refreshToken);
-    const u = await query(`SELECT email, role FROM users WHERE id = $1`, [userId]);
+    const u = await query(`SELECT email, role, is_active FROM users WHERE id = $1`, [userId]);
     if (u.rows.length === 0) {
       throw new HttpError(401, 'User not found');
     }
-    const email = (u.rows[0] as { email: string }).email;
-    const role = (u.rows[0] as { role: string }).role;
+    const row = u.rows[0] as { email: string; role: string; is_active: boolean };
+    if (!row.is_active) {
+      throw new HttpError(403, 'Account disabled');
+    }
+    const email = row.email;
+    const role = row.role;
     const accessToken = generateAccessToken(userId, email, role);
     return { accessToken };
   }

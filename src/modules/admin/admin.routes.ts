@@ -24,6 +24,7 @@ r.get('/friend-challenges', ctrl.listFriendChallenges);
 r.get('/users', ctrl.getUsers);
 r.get('/suspicious-logs', ctrl.getSuspiciousLogs);
 r.patch('/users/:id/toggle', ctrl.toggleUser);
+r.delete('/users/:id', ctrl.deleteUser);
 r.patch('/users/:id/profile', ctrl.patchUserProfile);
 r.post('/questions/generate', ctrl.generateQuestions);
 r.post('/daily/warm', ctrl.warmDailyChallenge);

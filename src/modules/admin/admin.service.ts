@@ -215,6 +215,17 @@ export class AdminService {
     return r.rows[0];
   }
 
+  async deleteUser(userId: string) {
+    const r = await query(
+      `DELETE FROM users WHERE id = $1 RETURNING id, name, email`,
+      [userId]
+    );
+    if (r.rows.length === 0) {
+      throw new HttpError(404, 'User not found');
+    }
+    return r.rows[0];
+  }
+
   async generateAIQuestions(
     categoryId: string,
     count: number,

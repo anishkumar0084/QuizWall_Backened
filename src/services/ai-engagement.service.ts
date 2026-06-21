@@ -179,7 +179,16 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
         `SELECT u.id, u.name, u.current_streak, u.target_exam, t.token, t.platform 
          FROM users u 
          JOIN user_fcm_tokens t ON u.id = t.user_id 
-         WHERE u.last_played_at IS NULL OR u.last_played_at < NOW() - INTERVAL '12 hours'
+         WHERE (u.last_played_at IS NULL OR u.last_played_at < NOW() - INTERVAL '12 hours')
+           AND NOT (
+             u.role IN ('admin', 'test', 'tester')
+             OR u.email ILIKE '%test%'
+             OR u.email ILIKE '%example.com%'
+             OR u.email = 'bot@nebulaquiz.com'
+             OR u.name ILIKE '%test%'
+             OR u.name ILIKE '%tester%'
+             OR u.name ILIKE '%Load Player%'
+           )
          LIMIT 5` // Limit to 5 users per cycle to prevent rate-limit / token fatigue
       );
 
@@ -275,6 +284,15 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
          JOIN user_fcm_tokens t ON u.id = t.user_id 
          WHERE u.current_streak >= 3
            AND (u.last_played_at IS NULL OR u.last_played_at < NOW() - INTERVAL '20 hours')
+           AND NOT (
+             u.role IN ('admin', 'test', 'tester')
+             OR u.email ILIKE '%test%'
+             OR u.email ILIKE '%example.com%'
+             OR u.email = 'bot@nebulaquiz.com'
+             OR u.name ILIKE '%test%'
+             OR u.name ILIKE '%tester%'
+             OR u.name ILIKE '%Load Player%'
+           )
          LIMIT 5`
       );
 
@@ -438,6 +456,15 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
            FROM leaderboard lb
            INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
            WHERE lb.total_score > 0
+             AND NOT (
+               u.role IN ('admin', 'test', 'tester')
+               OR u.email ILIKE '%test%'
+               OR u.email ILIKE '%example.com%'
+               OR u.email = 'bot@nebulaquiz.com'
+               OR u.name ILIKE '%test%'
+               OR u.name ILIKE '%tester%'
+               OR u.name ILIKE '%Load Player%'
+             )
          )
          SELECT user_id, target_exam, total_score, rank, name
          FROM ranked

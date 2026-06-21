@@ -88,6 +88,16 @@ export async function toggleUser(req: AuthenticatedRequest, res: Response): Prom
   success(res, row, 'Updated');
 }
 
+export async function deleteUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const id = String(req.params.id || '').trim();
+  if (!id) {
+    res.status(400).json({ success: false, message: 'User ID is required' });
+    return;
+  }
+  const row = await adminService.deleteUser(id);
+  success(res, row, 'Deleted');
+}
+
 /** Support-only: PATCH name / targetExam, or `{ clearAvatar: true }`. */
 export async function patchUserProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
   const id = String(req.params.id || '').trim();
