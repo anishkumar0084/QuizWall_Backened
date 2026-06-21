@@ -1,6 +1,6 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { query } from '../src/config/database';
-import { trackAction, getNudge } from '../src/modules/monetization/monetization.service';
+import { trackAction, getNudge, checkQuestionsLimit, checkBattlesLimit } from '../src/modules/monetization/monetization.service';
 import { geminiService } from '../src/modules/ai/gemini.service';
 import { remoteConfigService } from '../src/modules/config/remote-config.service';
 
@@ -278,4 +278,69 @@ describe('MonetizationService - Unit Tests', () => {
       expect(nudge.action).toBe('trigger_ads'); // No block, falls back to ads
     });
   });
+
+  describe('checkQuestionsLimit', () => {
+    it('should return blocked false for premium users', async () => {
+      const mockQuery = query as any;
+      mockQuery.mockResolvedValueOnce({ rows: [{ is_premium: true }] });
+      const res = await checkQuestionsLimit('user-id');
+      expect(res.blocked).toBe(false);
+      expect(res.allowed).toBe(Infinity);
+    });
+
+    it('should block if free user has played more than allowed questions', async () => {
+      const mockQuery = query as any;
+      mockQuery.mockImplementation((sql: string, params?: any[]) => {
+        const sqlNormalized = sql.replace(/\s+/g, ' ').trim();
+        if (sqlNormalized.includes('SELECT is_premium')) {
+          return Promise.resolve({ rows: [{ is_premium: false }] });
+        }
+        if (sqlNormalized.includes('SELECT extra_questions')) {
+          return Promise.resolve({ rows: [{ extra_questions: 10 }] });
+        }
+        if (sqlNormalized.includes('SELECT SUM(total_questions)')) {
+          return Promise.resolve({ rows: [{ sum: '35' }] }); // allowed is 20 + 10 = 30
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const res = await checkQuestionsLimit('user-id');
+      expect(res.blocked).toBe(true);
+      expect(res.played).toBe(35);
+      expect(res.allowed).toBe(30);
+    });
+  });
+
+  describe('checkBattlesLimit', () => {
+    it('should return blocked false for premium users', async () => {
+      const mockQuery = query as any;
+      mockQuery.mockResolvedValueOnce({ rows: [{ is_premium: true }] });
+      const res = await checkBattlesLimit('user-id');
+      expect(res.blocked).toBe(false);
+      expect(res.allowed).toBe(Infinity);
+    });
+
+    it('should block if free user has played more than allowed battles', async () => {
+      const mockQuery = query as any;
+      mockQuery.mockImplementation((sql: string, params?: any[]) => {
+        const sqlNormalized = sql.replace(/\s+/g, ' ').trim();
+        if (sqlNormalized.includes('SELECT is_premium')) {
+          return Promise.resolve({ rows: [{ is_premium: false }] });
+        }
+        if (sqlNormalized.includes('SELECT extra_battles')) {
+          return Promise.resolve({ rows: [{ extra_battles: 2 }] });
+        }
+        if (sqlNormalized.includes('SELECT COUNT(*) as count FROM live_battle_sessions')) {
+          return Promise.resolve({ rows: [{ count: '5' }] }); // allowed is 2 + 2 = 4
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const res = await checkBattlesLimit('user-id');
+      expect(res.blocked).toBe(true);
+      expect(res.played).toBe(5);
+      expect(res.allowed).toBe(4);
+    });
+  });
 });
+

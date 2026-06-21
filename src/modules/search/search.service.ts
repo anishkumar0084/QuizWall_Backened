@@ -77,7 +77,7 @@ export async function searchAll(
   const players =
     q.length >= 1
       ? await searchPlayers(viewerId, q, playerLimit, goal)
-      : [];
+      : await fetchDefaultPlayers(viewerId, playerLimit, goal);
 
   const topics = await searchTopics(q, topicLimit, goal);
   const trending = q.length === 0 ? await fetchTrendingCategories(5, goal) : [];
@@ -136,6 +136,67 @@ async function searchPlayers(
      ORDER BY u.total_score DESC NULLS LAST, u.name ASC
      LIMIT $2`,
     [like, limit, goal, viewerId]
+  );
+
+  return (r.rows as Record<string, unknown>[]).map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    avatar: row.avatar != null ? String(row.avatar) : null,
+    totalScore: Number(row.total_score ?? 0),
+    streak: Number(row.current_streak ?? 0),
+    targetExam: String(row.target_exam ?? 'general'),
+    rank: row.rank != null ? Number(row.rank) : null,
+  }));
+}
+
+async function fetchDefaultPlayers(
+  viewerId: string,
+  limit: number,
+  goal: string
+): Promise<SearchPlayerRow[]> {
+  const r = await query(
+    `WITH ranked AS (
+       SELECT lb.user_id,
+              ROW_NUMBER() OVER (
+                ORDER BY lb.total_score DESC NULLS LAST, lb.updated_at ASC
+              ) AS rank
+       FROM leaderboard lb
+       INNER JOIN users u ON u.id = lb.user_id AND u.is_active = true
+       WHERE LOWER(TRIM(u.target_exam)) = LOWER(TRIM($2::text))
+         AND NOT (
+           u.role IN ('admin', 'test', 'tester')
+           OR u.email ILIKE '%test%'
+           OR u.email ILIKE '%example.com%'
+           OR u.email = 'bot@nebulaquiz.com'
+           OR u.name ILIKE '%test%'
+           OR u.name ILIKE '%tester%'
+           OR u.name ILIKE '%Load Player%'
+         )
+     )
+     SELECT u.id,
+            u.name,
+            u.avatar,
+            COALESCE(u.total_score, 0)::int AS total_score,
+            COALESCE(u.current_streak, 0)::int AS current_streak,
+            COALESCE(NULLIF(TRIM(u.target_exam), ''), 'general') AS target_exam,
+            ranked.rank
+     FROM users u
+     LEFT JOIN ranked ON ranked.user_id = u.id
+     WHERE u.is_active = true
+       AND u.id <> $3::uuid
+       AND LOWER(TRIM(u.target_exam)) = LOWER(TRIM($2::text))
+       AND NOT (
+         u.role IN ('admin', 'test', 'tester')
+         OR u.email ILIKE '%test%'
+         OR u.email ILIKE '%example.com%'
+         OR u.email = 'bot@nebulaquiz.com'
+         OR u.name ILIKE '%test%'
+         OR u.name ILIKE '%tester%'
+         OR u.name ILIKE '%Load Player%'
+       )
+     ORDER BY u.total_score DESC NULLS LAST, u.name ASC
+     LIMIT $1`,
+    [limit, goal, viewerId]
   );
 
   return (r.rows as Record<string, unknown>[]).map((row) => ({

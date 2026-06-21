@@ -36,6 +36,7 @@ r.patch('/me', authenticate, updateProfileValidator, validate, ctrl.updateProfil
 r.post('/me/avatar', authenticate, profileAvatarUploadMiddleware, ctrl.uploadAvatar);
 r.post('/me/daily-reward/claim', authenticate, ctrl.claimDailyReward);
 r.post('/me/rewarded-ad-bonus', authenticate, ctrl.claimRewardedAdBonus);
+r.post('/me/rewarded-ad-life', authenticate, ctrl.claimRewardedAdLife);
 
 /**
  * @openapi

@@ -99,11 +99,13 @@ export class LiveBattleManager {
     if (bucket.length < 2) {
       this.queues.set(key, bucket);
 
-      // Start 10-second timer to spawn bot if no human matched
-      const timer = setTimeout(() => {
-        void this.matchWithBot(socket.id, key);
-      }, 10000);
-      this.matchTimers.set(socket.id, timer);
+      // Start 10-second timer to spawn bot if no human matched (skip for friend invite challenges)
+      if (!categoryId || !categoryId.startsWith('invite_')) {
+        const timer = setTimeout(() => {
+          void this.matchWithBot(socket.id, key);
+        }, 10000);
+        this.matchTimers.set(socket.id, timer);
+      }
       return;
     }
 
@@ -156,10 +158,23 @@ export class LiveBattleManager {
 
   private async resolveCategory(a: WaitingPlayer, b: WaitingPlayer): Promise<{ id: string; name: string }> {
     const goal = a.studyGoalSlug || b.studyGoalSlug || 'general';
-    if (a.categoryId && b.categoryId && a.categoryId === b.categoryId) {
+    
+    let aCat = a.categoryId;
+    let bCat = b.categoryId;
+    
+    if (aCat && aCat.startsWith('invite_')) {
+      const parts = aCat.split('_');
+      aCat = parts[1] || null;
+    }
+    if (bCat && bCat.startsWith('invite_')) {
+      const parts = bCat.split('_');
+      bCat = parts[1] || null;
+    }
+
+    if (aCat && bCat && aCat === bCat) {
       const cat = await query(
-        `SELECT id, name FROM categories WHERE id = $1 AND is_active = true AND goal_slug = $2`,
-        [a.categoryId, goal]
+        `SELECT id, name FROM categories WHERE id = $1 AND is_active = true`,
+        [aCat]
       );
       if (cat.rows.length === 0) {
         throw new Error('Invalid category for study goal');
@@ -167,11 +182,11 @@ export class LiveBattleManager {
       const row = cat.rows[0] as { id: string; name: string };
       return { id: String(row.id), name: String(row.name) };
     }
-    const specific = a.categoryId ?? b.categoryId;
+    const specific = aCat ?? bCat;
     if (specific) {
       const cat = await query(
-        `SELECT id, name FROM categories WHERE id = $1 AND is_active = true AND goal_slug = $2`,
-        [specific, goal]
+        `SELECT id, name FROM categories WHERE id = $1 AND is_active = true`,
+        [specific]
       );
       if (cat.rows.length === 0) {
         throw new Error('Invalid category for study goal');

@@ -207,3 +207,100 @@ export async function getNudge(userId: string) {
     }
   };
 }
+
+export async function checkQuestionsLimit(userId: string): Promise<{ blocked: boolean; played: number; allowed: number }> {
+  const userRes = await query<{ is_premium: boolean }>(
+    `SELECT is_premium FROM users WHERE id = $1`,
+    [userId]
+  );
+  if (userRes.rows.length === 0) {
+    throw new HttpError(404, 'User not found');
+  }
+  const isPremium = Boolean(userRes.rows[0]!.is_premium);
+  if (isPremium) {
+    return { blocked: false, played: 0, allowed: Infinity };
+  }
+
+  // Calculate start of day in IST (represented as UTC timestamp)
+  const now = new Date();
+  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+  const istOffset = 5.5;
+  const istStartOfDay = new Date(utc + 3600000 * istOffset);
+  istStartOfDay.setHours(0, 0, 0, 0);
+  const utcStartOfDay = new Date(istStartOfDay.getTime() - 3600000 * istOffset);
+
+  const istTime = new Date(utc + 3600000 * istOffset);
+  const istDateString = istTime.toISOString().split('T')[0];
+
+  const extraLimitsRes = await query<{ extra_questions: number }>(
+    `SELECT extra_questions 
+     FROM user_daily_purchased_limits 
+     WHERE user_id = $1 AND date = $2`,
+    [userId, istDateString]
+  );
+  const extraQuestions = Number(extraLimitsRes.rows[0]?.extra_questions || 0);
+  const allowedQuestions = 20 + extraQuestions;
+
+  const todayQuestionsRes = await query<{ sum: string | null }>(
+    `SELECT SUM(total_questions) as sum 
+     FROM quiz_sessions 
+     WHERE user_id = $1 AND completed_at >= $2`,
+    [userId, utcStartOfDay]
+  );
+  const questionsPlayedToday = parseInt(todayQuestionsRes.rows[0]?.sum || '0', 10);
+
+  return {
+    blocked: questionsPlayedToday >= allowedQuestions,
+    played: questionsPlayedToday,
+    allowed: allowedQuestions,
+  };
+}
+
+export async function checkBattlesLimit(userId: string): Promise<{ blocked: boolean; played: number; allowed: number }> {
+  const userRes = await query<{ is_premium: boolean }>(
+    `SELECT is_premium FROM users WHERE id = $1`,
+    [userId]
+  );
+  if (userRes.rows.length === 0) {
+    throw new HttpError(404, 'User not found');
+  }
+  const isPremium = Boolean(userRes.rows[0]!.is_premium);
+  if (isPremium) {
+    return { blocked: false, played: 0, allowed: Infinity };
+  }
+
+  // Calculate start of day in IST (represented as UTC timestamp)
+  const now = new Date();
+  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+  const istOffset = 5.5;
+  const istStartOfDay = new Date(utc + 3600000 * istOffset);
+  istStartOfDay.setHours(0, 0, 0, 0);
+  const utcStartOfDay = new Date(istStartOfDay.getTime() - 3600000 * istOffset);
+
+  const istTime = new Date(utc + 3600000 * istOffset);
+  const istDateString = istTime.toISOString().split('T')[0];
+
+  const extraLimitsRes = await query<{ extra_battles: number }>(
+    `SELECT extra_battles 
+     FROM user_daily_purchased_limits 
+     WHERE user_id = $1 AND date = $2`,
+    [userId, istDateString]
+  );
+  const extraBattles = Number(extraLimitsRes.rows[0]?.extra_battles || 0);
+  const allowedBattles = 2 + extraBattles;
+
+  const todayBattlesRes = await query<{ count: string }>(
+    `SELECT COUNT(*) as count 
+     FROM live_battle_sessions 
+     WHERE (player_a_id = $1 OR player_b_id = $1) AND created_at >= $2`,
+    [userId, utcStartOfDay]
+  );
+  const battlesPlayedToday = parseInt(todayBattlesRes.rows[0]?.count || '0', 10);
+
+  return {
+    blocked: battlesPlayedToday >= allowedBattles,
+    played: battlesPlayedToday,
+    allowed: allowedBattles,
+  };
+}
+

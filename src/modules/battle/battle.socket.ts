@@ -7,6 +7,7 @@ import { logger } from '../../config/logger';
 import { verifyAccessToken } from '../../utils/jwt.util';
 import { LiveBattleManager } from './live-battle.manager';
 import type { AuthSocket, BattleMode } from './live-battle.types';
+import { checkBattlesLimit } from '../monetization/monetization.service';
 
 let battleNsRef: Namespace | null = null;
 
@@ -85,13 +86,29 @@ export function attachLiveBattle(httpServer: HttpServer): Server {
       manager.handlePlayerReconnect(s, activeRoomId);
     }
 
-    socket.on('battle:find_match', (payload: { categoryId?: string | null; mode?: string }) => {
-      const mode = (payload?.mode ?? 'quick') as BattleMode;
-      const categoryId =
-        payload?.categoryId === undefined || payload?.categoryId === null || payload?.categoryId === ''
-          ? null
-          : String(payload.categoryId);
-      manager.enqueueOrMatch(s, { categoryId, mode });
+    socket.on('battle:find_match', async (payload: { categoryId?: string | null; mode?: string }) => {
+      try {
+        const mode = (payload?.mode ?? 'quick') as BattleMode;
+        const categoryId =
+          payload?.categoryId === undefined || payload?.categoryId === null || payload?.categoryId === ''
+            ? null
+            : String(payload.categoryId);
+
+        // Enforce daily battle limit
+        const limit = await checkBattlesLimit(userId);
+        if (limit.blocked) {
+          socket.emit('battle:error', {
+            message: 'You have reached your daily battle limit. Upgrade to Premium or buy more battles with gems.',
+            code: 'DAILY_LIMIT_EXCEEDED',
+          });
+          return;
+        }
+
+        manager.enqueueOrMatch(s, { categoryId, mode });
+      } catch (err) {
+        logger.error(`Battle find_match error: ${err}`);
+        socket.emit('battle:error', { message: 'Internal server error' });
+      }
     });
 
     socket.on('battle:cancel_match', () => {

@@ -145,3 +145,37 @@ export async function consumeOneLifeAfterQuiz(userId: string): Promise<void> {
     client.release();
   }
 }
+
+export async function addOneLife(userId: string): Promise<LivesSnapshot> {
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  const LIVES_CAP = economy.livesMax;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const curRow = await client.query<{ lives_current: number | null }>(
+      `SELECT lives_current FROM users WHERE id = $1 FOR UPDATE`,
+      [userId]
+    );
+    if (curRow.rows.length === 0) {
+      throw new HttpError(404, 'User not found');
+    }
+    const lives = Math.max(0, Math.min(LIVES_CAP, Number(curRow.rows[0]?.lives_current ?? LIVES_CAP)));
+    const nl = Math.min(LIVES_CAP, lives + 1);
+    
+    // If lives are fully refilled, remove refill cursor
+    const cursor = nl >= LIVES_CAP ? null : new Date();
+
+    await client.query(
+      `UPDATE users SET lives_current = $2, lives_refill_cursor = $3, updated_at = NOW() WHERE id = $1`,
+      [userId, nl, cursor]
+    );
+    await client.query('COMMIT');
+    return reconcileLives(userId);
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+

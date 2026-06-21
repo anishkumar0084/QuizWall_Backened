@@ -6,7 +6,7 @@ import { invalidateLeaderboardCaches } from '../leaderboard/leaderboard.service'
 import { applyStreak } from '../quiz/quiz.service';
 import { getAchievementsForUser } from './achievements.service';
 import type { LivesSnapshot } from './lives.service';
-import { reconcileLives } from './lives.service';
+import { reconcileLives, addOneLife } from './lives.service';
 import { AuthenticatedRequest } from '../../types';
 import { HttpError } from '../../utils/httpError';
 import { uploadUserAvatar } from '../../services/cloudinary-avatar.service';
@@ -304,4 +304,55 @@ export async function consumeShopPowerUp(req: AuthenticatedRequest, res: Respons
   const itemId = String((req.body as { itemId?: string }).itemId || '').trim();
   const inventory = await consumePowerUp(userId, itemId);
   res.json({ success: true, inventory });
+}
+
+export async function claimRewardedAdLife(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+  
+  // Verify economy has ads enabled
+  const economy = await remoteConfigService.getEffectiveEconomy();
+  const maxPerDay = economy.rewardedAdMaxPerDay;
+  if (maxPerDay <= 0) {
+    throw new HttpError(503, 'Rewarded ad bonus is disabled');
+  }
+
+  // Check today's claims count to enforce daily limit
+  const sel = await query<{
+    rewarded_ad_claims_utc_date: string | null;
+    rewarded_ad_claims_count: number;
+  }>(
+    `SELECT rewarded_ad_claims_utc_date::text, rewarded_ad_claims_count
+     FROM users WHERE id = $1`,
+    [userId]
+  );
+  if (sel.rows.length === 0) {
+    throw new HttpError(404, 'User not found');
+  }
+  const row = sel.rows[0]!;
+  const todayRow = await query<{ d: string }>(
+    `SELECT (timezone('utc', now()))::date::text AS d`
+  );
+  const todayStr = todayRow.rows[0]!.d;
+  let count = Number(row.rewarded_ad_claims_count) || 0;
+  if (row.rewarded_ad_claims_utc_date !== todayStr) {
+    count = 0;
+  }
+  if (count >= maxPerDay) {
+    throw new HttpError(429, 'Rewarded ad limit reached for today');
+  }
+
+  // Increment claims count
+  await query(
+    `UPDATE users SET
+       rewarded_ad_claims_utc_date = (timezone('utc', now()))::date,
+       rewarded_ad_claims_count = $1,
+       updated_at = NOW()
+     WHERE id = $2`,
+    [count + 1, userId]
+  );
+
+  // Directly award 1 life
+  const livesSnap = await addOneLife(userId);
+  const profileRow = await fetchProfileRow(userId);
+  res.json(attachLives(await profileResponse(profileRow, userId), livesSnap));
 }

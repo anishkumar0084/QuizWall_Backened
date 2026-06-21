@@ -6,6 +6,7 @@ import { idempotencyHeader, readIdempotentJson, writeIdempotentJson } from '../.
 import { anonymousQuotaService } from './anonymous-quota.service';
 import { quizService } from './quiz.service';
 import { HttpError } from '../../utils/httpError';
+import { checkQuestionsLimit } from '../monetization/monetization.service';
 
 const IDEM_SUBMIT_PREFIX = 'idem:q:submit';
 const IDEM_SCORE_PREFIX = 'idem:q:score';
@@ -30,6 +31,15 @@ export async function getQuestions(req: AuthenticatedRequest, res: Response): Pr
     }
   } else {
     await assertCanPlayCategoryQuiz(req.user.userId);
+    const limit = await checkQuestionsLimit(req.user.userId);
+    if (limit.blocked) {
+      res.status(403).json({
+        success: false,
+        message: 'Daily question limit reached. Upgrade to Premium or buy more questions with gems.',
+        code: 'DAILY_LIMIT_EXCEEDED',
+      });
+      return;
+    }
   }
   const aiIdentity = req.user
     ? `u:${req.user.userId}`
