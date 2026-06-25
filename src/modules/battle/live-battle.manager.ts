@@ -489,7 +489,9 @@ export class LiveBattleManager {
 
     const timer = setTimeout(() => {
       this.userDisconnectTimers.delete(userId);
-      void this.finishBattle(roomId, opponent.userId, true);
+      const oppDisconnected = this.userDisconnectTimers.has(opponent.userId);
+      const winnerId = oppDisconnected ? null : opponent.userId;
+      void this.finishBattle(roomId, winnerId, true);
     }, 10000);
 
     this.userDisconnectTimers.set(userId, timer);
@@ -816,7 +818,7 @@ export class LiveBattleManager {
         sock.emit('battle:finished', {
           roomId,
           winnerUserId: winner,
-          youWon: winner === p.userId,
+          youWon: winner === null ? null : (winner === p.userId),
           yourScore: room.scores[p.userId],
           opponentScore: room.scores[opp.userId],
           xpEarned: room.scores[p.userId],

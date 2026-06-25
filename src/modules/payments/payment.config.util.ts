@@ -26,8 +26,8 @@ export function parseGemPacks(raw: unknown): GemPackConfig[] {
       gems: Math.floor(gems),
       priceInr: Math.floor(priceInr),
       label: typeof o.label === 'string' ? o.label : undefined,
-      playProductId: typeof o.playProductId === 'string' ? o.playProductId : undefined,
-      appStoreProductId: typeof o.appStoreProductId === 'string' ? o.appStoreProductId : undefined,
+      playProductId: typeof o.playProductId === 'string' ? o.playProductId.trim() : undefined,
+      appStoreProductId: typeof o.appStoreProductId === 'string' ? o.appStoreProductId.trim() : undefined,
     });
   }
   return packs.length > 0 ? packs : DEFAULT_GEM_PACKS;
@@ -53,8 +53,8 @@ export function parsePlans(raw: unknown): SubscriptionPlanConfig[] {
       priceInr: Math.floor(priceInr),
       durationDays: Math.floor(durationDays),
       planType,
-      playProductId: typeof o.playProductId === 'string' ? o.playProductId : undefined,
-      appStoreProductId: typeof o.appStoreProductId === 'string' ? o.appStoreProductId : undefined,
+      playProductId: typeof o.playProductId === 'string' ? o.playProductId.trim() : undefined,
+      appStoreProductId: typeof o.appStoreProductId === 'string' ? o.appStoreProductId.trim() : undefined,
     });
   }
   return plans.length > 0 ? plans : DEFAULT_PLANS;

@@ -73,15 +73,15 @@ export class LeaderboardService {
     if (r.rows.length === 0) {
       await query(
         `INSERT INTO leaderboard (user_id, total_score, total_quizzes, avg_score, rank)
-         VALUES ($1, $2, 1, $2, NULL)`,
+         VALUES ($1, $2::integer, 1, $2::numeric, NULL)`,
         [userId, sessionScore]
       );
     } else {
       await query(
         `UPDATE leaderboard SET
            total_quizzes = total_quizzes + 1,
-           total_score = total_score + $2,
-           avg_score = (avg_score * total_quizzes + $2) / (total_quizzes + 1),
+           total_score = total_score + $2::integer,
+           avg_score = (avg_score * total_quizzes + $2::numeric) / (total_quizzes + 1),
            updated_at = NOW()
          WHERE user_id = $1`,
         [userId, sessionScore]
