@@ -163,6 +163,7 @@ model app_remote_config {
   admobRewardedUnitId      String   @default("") @map("admob_rewarded_unit_id")
   admobInterstitialUnitId  String   @default("") @map("admob_interstitial_unit_id")
   defaultFcmTopic          String   @default("quizwala_general") @map("default_fcm_topic")
+  geminiApiKey             String   @default("") @map("gemini_api_key")
   updatedAt                DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   @@map("app_remote_config")

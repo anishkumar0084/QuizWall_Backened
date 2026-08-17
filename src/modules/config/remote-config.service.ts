@@ -53,6 +53,7 @@ export interface RemoteConfigRow {
   revenuecat_api_key_android: string;
   revenuecat_api_key_ios: string;
   revenuecat_entitlement_id: string;
+  gemini_api_key: string;
   updated_at: Date | string | null;
 }
 
@@ -79,6 +80,7 @@ export interface PaymentConfigInternal extends MobilePaymentsConfig {
 export interface AdminRemoteSettingsDto extends MobilePublicConfig {
   razorpayKeySecretSet: boolean;
   razorpayWebhookSecretSet: boolean;
+  geminiApiKeySet: boolean;
 }
 
 export interface MobilePublicConfig {
@@ -161,6 +163,7 @@ export type RemoteConfigPatch = Partial<{
   revenuecatApiKeyAndroid: string;
   revenuecatApiKeyIos: string;
   revenuecatEntitlementId: string;
+  geminiApiKey?: string;
 }>;
 
 export interface EffectiveEconomy {
@@ -185,6 +188,7 @@ const SELECT_COLS = `
   checkout_base_url, google_play_iap_enabled, apple_iap_enabled, payments_test_mode,
   gem_packs_json, subscription_plans_json,
   revenuecat_enabled, revenuecat_api_key_android, revenuecat_api_key_ios, revenuecat_entitlement_id,
+  gemini_api_key,
   updated_at
 `;
 
@@ -234,6 +238,7 @@ function defaultRow(): RemoteConfigRow {
     revenuecat_api_key_android: '',
     revenuecat_api_key_ios: '',
     revenuecat_entitlement_id: 'premium',
+    gemini_api_key: '',
     updated_at: null,
   };
 }
@@ -317,6 +322,7 @@ export class RemoteConfigService {
       ...pub,
       razorpayKeySecretSet: Boolean((row.razorpay_key_secret ?? '').trim()),
       razorpayWebhookSecretSet: Boolean((row.razorpay_webhook_secret ?? '').trim()),
+      geminiApiKeySet: Boolean((row.gemini_api_key ?? '').trim()),
     };
   }
 
@@ -441,6 +447,10 @@ export class RemoteConfigService {
         patch.revenuecatEntitlementId !== undefined
           ? patch.revenuecatEntitlementId
           : cur.revenuecat_entitlement_id,
+      gemini_api_key:
+        patch.geminiApiKey !== undefined && patch.geminiApiKey.trim() !== ''
+          ? patch.geminiApiKey.trim()
+          : cur.gemini_api_key,
     };
 
     await query(
@@ -489,6 +499,7 @@ export class RemoteConfigService {
         revenuecat_api_key_android = $42,
         revenuecat_api_key_ios = $43,
         revenuecat_entitlement_id = $44,
+        gemini_api_key = $45,
         updated_at = NOW()
        WHERE id = 1`,
       [
@@ -536,6 +547,7 @@ export class RemoteConfigService {
         next.revenuecat_api_key_android,
         next.revenuecat_api_key_ios,
         next.revenuecat_entitlement_id,
+        next.gemini_api_key,
       ]
     );
     this.invalidateEconomyCache();

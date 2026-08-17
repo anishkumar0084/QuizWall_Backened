@@ -610,7 +610,8 @@ export class QuizService {
 
   /** Non-throwing: run on server start or cron so first user doesn't wait on cold AI. */
   async warmDailyChallengeCache(): Promise<void> {
-    if (!config.GEMINI_API_KEY) {
+    const apiKey = await geminiService.getApiKey();
+    if (!apiKey) {
       logger.warn('Daily challenge warm skipped: GEMINI_API_KEY not set');
       return;
     }

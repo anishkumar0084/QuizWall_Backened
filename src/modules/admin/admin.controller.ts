@@ -207,6 +207,7 @@ export async function putRemoteSettings(req: AuthenticatedRequest, res: Response
   const b = req.body as Record<string, unknown>;
   const patch: Parameters<typeof remoteConfigService.update>[0] = {};
   if (typeof b.adsEnabled === 'boolean') patch.adsEnabled = b.adsEnabled;
+  if (typeof b.geminiApiKey === 'string') patch.geminiApiKey = b.geminiApiKey;
   if (typeof b.bannerAdsEnabled === 'boolean') patch.bannerAdsEnabled = b.bannerAdsEnabled;
   if (typeof b.interstitialAdsEnabled === 'boolean') patch.interstitialAdsEnabled = b.interstitialAdsEnabled;
   if (typeof b.rewardedAdsEnabled === 'boolean') patch.rewardedAdsEnabled = b.rewardedAdsEnabled;

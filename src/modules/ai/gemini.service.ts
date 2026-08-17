@@ -3,6 +3,7 @@ import { config } from '../../config/env';
 import { logger } from '../../config/logger';
 import { HttpError } from '../../utils/httpError';
 import { sanitizeQuestionContent } from '../../utils/sanitize.util';
+import { remoteConfigService } from '../config/remote-config.service';
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -109,16 +110,29 @@ async function generateTextWithModelFallback(
 }
 
 export class GeminiService {
+  async getApiKey(): Promise<string> {
+    try {
+      const row = await remoteConfigService.getRow();
+      if (row.gemini_api_key && row.gemini_api_key.trim()) {
+        return row.gemini_api_key.trim();
+      }
+    } catch (e) {
+      logger.warn(`Failed to fetch gemini_api_key from DB: ${e}`);
+    }
+    return config.GEMINI_API_KEY;
+  }
+
   async generateQuestions(
     categoryName: string,
     difficulty: string,
     count = 10,
     language: 'en' | 'hi' = 'en'
   ): Promise<GeneratedQuestion[]> {
-    if (!config.GEMINI_API_KEY) {
+    const apiKey = await this.getApiKey();
+    if (!apiKey) {
       throw new HttpError(503, 'AI service not configured (GEMINI_API_KEY)');
     }
-    const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+    const genAI = new GoogleGenerativeAI(apiKey);
 
     const langLabel = language === 'hi' ? 'Hindi' : 'English';
     const prompt = `Generate ${count} multiple choice quiz questions about ${categoryName}.
@@ -156,10 +170,11 @@ Return ONLY a valid JSON array, no extra text, no markdown:
     options: string[],
     correctOption: string
   ): Promise<string> {
-    if (!config.GEMINI_API_KEY) {
+    const apiKey = await this.getApiKey();
+    if (!apiKey) {
       throw new HttpError(503, 'AI service not configured (GEMINI_API_KEY)');
     }
-    const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+    const genAI = new GoogleGenerativeAI(apiKey);
 
     const prompt = `Provide a detailed step-by-step explanation for the following question.
 Question: "${questionText}"
@@ -194,10 +209,11 @@ Keep it detailed, engaging, and format it clearly with bullet points or paragrap
     streakCount: number,
     isStreakAtRisk: boolean
   ): Promise<string> {
-    if (!config.GEMINI_API_KEY) {
+    const apiKey = await this.getApiKey();
+    if (!apiKey) {
       return `Hey ${userName}, upgrade to premium to boost your ${targetExam} prep!`;
     }
-    const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+    const genAI = new GoogleGenerativeAI(apiKey);
     const prompt = `Generate a personalized premium plan purchase nudge message for a user of our quiz app, NebulaQuiz AI.
 User name: ${userName}
 Target Exam they are preparing for: ${targetExam}

@@ -6,6 +6,7 @@ import { logger } from '../../config/logger';
 import { HttpError } from '../../utils/httpError';
 import { leaderboardService } from '../leaderboard/leaderboard.service';
 import { quizService } from '../quiz/quiz.service';
+import { geminiService } from '../ai/gemini.service';
 import type { QuestDefinition, QuestProgressDto, QuestsOverviewDto } from './quests.types';
 
 export const QUEST_DEFINITIONS: QuestDefinition[] = [
@@ -337,9 +338,10 @@ async function ensureAiQuestsCached(
 
   let quests: QuestDefinition[] = [];
 
-  if (config.GEMINI_API_KEY) {
+  const apiKey = await geminiService.getApiKey();
+  if (apiKey) {
     try {
-      const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(apiKey);
       const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
       
       const prompt = `You are the AI App Manager for NebulaQuiz AI, a gamified exam prep quiz app for Indian students.
@@ -660,9 +662,10 @@ export async function claimQuestReward(
 
   // Generate dynamic dopamine congrats message
   let dopamineMessage = '';
-  if (config.GEMINI_API_KEY) {
+  const apiKey = await geminiService.getApiKey();
+  if (apiKey) {
     try {
-      const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(apiKey);
       const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
       
       const prompt = `You are a motivating study coach for NebulaQuiz AI app.

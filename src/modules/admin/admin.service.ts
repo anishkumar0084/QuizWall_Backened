@@ -10,6 +10,7 @@ export class AdminService {
   async getDashboardStats() {
     const users = await query(`SELECT COUNT(*)::int AS c FROM users`);
     const questions = await query(`SELECT COUNT(*)::int AS c FROM questions WHERE is_active = true`);
+    const aiQuestions = await query(`SELECT COUNT(*)::int AS c FROM questions WHERE source = 'ai'`);
     const sessionsToday = await query(
       `SELECT COUNT(*)::int AS c FROM quiz_sessions WHERE completed_at::date = CURRENT_DATE`
     );
@@ -42,6 +43,7 @@ export class AdminService {
       dau: dauN,
       dailyActiveUsers: dauN,
       totalQuestions: (questions.rows[0] as { c: number }).c,
+      totalAiQuestions: (aiQuestions.rows[0] as { c: number }).c,
       totalSessionsToday: (sessionsToday.rows[0] as { c: number }).c,
       quizSessionsToday: (sessionsToday.rows[0] as { c: number }).c,
       newUsersThisWeek: (newUsersWeek.rows[0] as { c: number }).c,

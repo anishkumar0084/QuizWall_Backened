@@ -5,6 +5,7 @@ import { config } from '../config/env';
 import { logger } from '../config/logger';
 import { quizService } from '../modules/quiz/quiz.service';
 import { remoteConfigService } from '../modules/config/remote-config.service';
+import { geminiService } from '../modules/ai/gemini.service';
 
 interface UserNotificationTarget {
   id: string;
@@ -103,7 +104,8 @@ export class AIEngagementService {
   }
 
   private async updateDynamicHomeBanner(): Promise<void> {
-    if (!config.GEMINI_API_KEY) {
+    const apiKey = await geminiService.getApiKey();
+    if (!apiKey) {
       logger.warn('AI Automation: GEMINI_API_KEY is not configured. Skipping banner update.');
       return;
     }
@@ -115,7 +117,7 @@ export class AIEngagementService {
       const pmts = await remoteConfigService.getPaymentConfig();
       const hasPayments = pmts.razorpayEnabled && pmts.razorpayKeyId;
       
-      const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(apiKey);
       const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
       
       let prompt = '';
@@ -161,7 +163,8 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
   }
 
   private async sendAiPushNotifications(): Promise<void> {
-    if (!config.GEMINI_API_KEY) {
+    const apiKey = await geminiService.getApiKey();
+    if (!apiKey) {
       logger.warn('AI Automation: GEMINI_API_KEY is not configured. Skipping push notifications.');
       return;
     }
@@ -199,7 +202,7 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
 
       logger.info(`AI Automation: Generating personalized notifications for ${res.rows.length} users...`);
       
-      const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(apiKey);
       const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
       const messaging = admin.messaging();
 
@@ -265,7 +268,8 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
   }
 
   private async rescueStreaks(): Promise<void> {
-    if (!config.GEMINI_API_KEY) {
+    const apiKey = await geminiService.getApiKey();
+    if (!apiKey) {
       logger.warn('AI Automation: GEMINI_API_KEY is not configured. Skipping streak rescue.');
       return;
     }
@@ -303,7 +307,7 @@ Format your output ONLY as a JSON object with keys "title" (max 5 words) and "bo
 
       logger.info(`AI Automation: Generating streak rescue notifications for ${res.rows.length} users...`);
       
-      const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(apiKey);
       const model = genAI.getGenerativeModel({ model: config.GEMINI_MODEL || 'gemini-2.5-flash' });
       const messaging = admin.messaging();
 
