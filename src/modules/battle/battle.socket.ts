@@ -27,112 +27,122 @@ export function attachLiveBattle(httpServer: HttpServer): Server {
       ? true
       : config.CORS_ORIGIN.split(',').map((s) => s.trim());
 
-  const io = new Server(httpServer, {
-    path: '/socket.io/',
-    cors: {
-      origin: corsOrigin,
-      credentials: true,
-    },
-  });
+  function createSocketServer(path: string): Server {
+    const io = new Server(httpServer, {
+      path,
+      cors: {
+        origin: corsOrigin,
+        credentials: true,
+      },
+    });
 
-  const ns = io.of('/battle');
-  battleNsRef = ns;
-
-  const manager = new LiveBattleManager(ns);
-
-  ns.use(async (socket, next) => {
-    try {
-      const auth = socket.handshake.auth as { token?: string } | undefined;
-      let token = auth?.token?.replace(/^Bearer\s+/i, '')?.trim();
-      if (!token) {
-        const h = socket.handshake.headers.authorization;
-        if (typeof h === 'string' && h.startsWith('Bearer ')) {
-          token = h.slice(7).trim();
-        }
-      }
-      if (!token) {
-        return next(new Error('Unauthorized'));
-      }
-      const p = verifyAccessToken(token);
-      socket.data.userId = p.userId;
-      const r = await query(
-        `SELECT name, COALESCE(NULLIF(TRIM(target_exam), ''), 'general') AS target_exam
-         FROM users WHERE id = $1`,
-        [p.userId]
-      );
-      const s = socket as AuthSocket;
-      if (r.rows.length > 0) {
-        const row = r.rows[0] as { name: string; target_exam: string };
-        s.data.displayName = String(row.name);
-        s.data.studyGoalSlug = String(row.target_exam).toLowerCase();
-      } else {
-        s.data.displayName = 'Player';
-        s.data.studyGoalSlug = 'general';
-      }
-      next();
-    } catch (e) {
-      logger.debug(`Battle socket auth failed: ${e instanceof Error ? e.message : e}`);
-      next(new Error('Unauthorized'));
-    }
-  });
-
-  ns.on('connection', (socket) => {
-    const s = socket as AuthSocket;
-    const userId = s.data.userId!;
-
-    // Check if the user is already in an active battle and reconnect them
-    const activeRoomId = manager.findActiveRoomForUser(userId);
-    if (activeRoomId) {
-      manager.handlePlayerReconnect(s, activeRoomId);
+    const ns = io.of('/battle');
+    if (!battleNsRef) {
+      battleNsRef = ns;
     }
 
-    socket.on('battle:find_match', async (payload: { categoryId?: string | null; mode?: string }) => {
+    const manager = new LiveBattleManager(ns);
+
+    ns.use(async (socket, next) => {
       try {
-        const mode = (payload?.mode ?? 'quick') as BattleMode;
-        const categoryId =
-          payload?.categoryId === undefined || payload?.categoryId === null || payload?.categoryId === ''
-            ? null
-            : String(payload.categoryId);
-
-        // Enforce daily battle limit
-        const limit = await checkBattlesLimit(userId);
-        if (limit.blocked) {
-          socket.emit('battle:error', {
-            message: 'You have reached your daily battle limit. Upgrade to Premium or buy more battles with gems.',
-            code: 'DAILY_LIMIT_EXCEEDED',
-          });
-          return;
+        const auth = socket.handshake.auth as { token?: string } | undefined;
+        let token = auth?.token?.replace(/^Bearer\s+/i, '')?.trim();
+        if (!token) {
+          const h = socket.handshake.headers.authorization;
+          if (typeof h === 'string' && h.startsWith('Bearer ')) {
+            token = h.slice(7).trim();
+          }
         }
-
-        manager.enqueueOrMatch(s, { categoryId, mode });
-      } catch (err) {
-        logger.error(`Battle find_match error: ${err}`);
-        socket.emit('battle:error', { message: 'Internal server error' });
+        if (!token) {
+          return next(new Error('Unauthorized'));
+        }
+        const p = verifyAccessToken(token);
+        socket.data.userId = p.userId;
+        const r = await query(
+          `SELECT name, COALESCE(NULLIF(TRIM(target_exam), ''), 'general') AS target_exam
+           FROM users WHERE id = $1`,
+          [p.userId]
+        );
+        const s = socket as AuthSocket;
+        if (r.rows.length > 0) {
+          const row = r.rows[0] as { name: string; target_exam: string };
+          s.data.displayName = String(row.name);
+          s.data.studyGoalSlug = String(row.target_exam).toLowerCase();
+        } else {
+          s.data.displayName = 'Player';
+          s.data.studyGoalSlug = 'general';
+        }
+        next();
+      } catch (e) {
+        logger.debug(`Battle socket auth failed: ${e instanceof Error ? e.message : e}`);
+        next(new Error('Unauthorized'));
       }
     });
 
-    socket.on('battle:cancel_match', () => {
-      manager.cancelQueue(socket.id);
-    });
+    ns.on('connection', (socket) => {
+      const s = socket as AuthSocket;
+      const userId = s.data.userId!;
 
-    socket.on(
-      'battle:answer',
-      (payload: { roomId?: string; questionId?: string; selectedIndex?: number }) => {
-        const userId = s.data.userId!;
-        const roomId = String(payload?.roomId ?? '');
-        const qid = String(payload?.questionId ?? '');
-        const idx = Number(payload?.selectedIndex);
-        if (!roomId || !qid || Number.isNaN(idx)) {
-          return;
-        }
-        manager.submitAnswer(roomId, userId, qid, Math.trunc(idx));
+      // Check if the user is already in an active battle and reconnect them
+      const activeRoomId = manager.findActiveRoomForUser(userId);
+      if (activeRoomId) {
+        manager.handlePlayerReconnect(s, activeRoomId);
       }
-    );
 
-    socket.on('disconnect', () => {
-      manager.handleDisconnect(s);
+      socket.on('battle:find_match', async (payload: { categoryId?: string | null; mode?: string }) => {
+        try {
+          const mode = (payload?.mode ?? 'quick') as BattleMode;
+          const categoryId =
+            payload?.categoryId === undefined || payload?.categoryId === null || payload?.categoryId === ''
+              ? null
+              : String(payload.categoryId);
+
+          // Enforce daily battle limit
+          const limit = await checkBattlesLimit(userId);
+          if (limit.blocked) {
+            socket.emit('battle:error', {
+              message: 'You have reached your daily battle limit. Upgrade to Premium or buy more battles with gems.',
+              code: 'DAILY_LIMIT_EXCEEDED',
+            });
+            return;
+          }
+
+          manager.enqueueOrMatch(s, { categoryId, mode });
+        } catch (err) {
+          logger.error(`Battle find_match error: ${err}`);
+          socket.emit('battle:error', { message: 'Internal server error' });
+        }
+      });
+
+      socket.on('battle:cancel_match', () => {
+        manager.cancelQueue(socket.id);
+      });
+
+      socket.on(
+        'battle:answer',
+        (payload: { roomId?: string; questionId?: string; selectedIndex?: number }) => {
+          const userId = s.data.userId!;
+          const roomId = String(payload?.roomId ?? '');
+          const qid = String(payload?.questionId ?? '');
+          const idx = Number(payload?.selectedIndex);
+          if (!roomId || !qid || Number.isNaN(idx)) {
+            return;
+          }
+          manager.submitAnswer(roomId, userId, qid, Math.trunc(idx));
+        }
+      );
+
+      socket.on('disconnect', () => {
+        manager.handleDisconnect(s);
+      });
     });
-  });
 
-  return io;
+    return io;
+  }
+
+  // Bind to both paths: standard '/socket.io/' and proxy-routing '/v1/socket.io/'
+  const ioDefault = createSocketServer('/socket.io/');
+  createSocketServer('/v1/socket.io/');
+
+  return ioDefault;
 }
