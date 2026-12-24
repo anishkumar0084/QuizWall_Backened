@@ -3,10 +3,23 @@ const bcrypt = require('bcryptjs');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
-// Change these to set your Admin credentials
-const ADMIN_EMAIL = 'admin@nebulaquiz.in';
-const ADMIN_PASSWORD = 'Admin@123456';
-const ADMIN_NAME = 'Quiz Admin';
+// Pass credentials via CLI args or environment variables (never hardcode secrets):
+//   node scripts/set-admin.js <email> <password> [name]
+// Or set ADMIN_EMAIL, ADMIN_PASSWORD, and optionally ADMIN_NAME in your environment.
+const ADMIN_EMAIL = process.argv[2] || process.env.ADMIN_EMAIL;
+const ADMIN_PASSWORD = process.argv[3] || process.env.ADMIN_PASSWORD;
+const ADMIN_NAME = process.argv[4] || process.env.ADMIN_NAME || 'Quiz Admin';
+
+if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+  console.error('Usage: node scripts/set-admin.js <email> <password> [name]');
+  console.error('Or set ADMIN_EMAIL and ADMIN_PASSWORD environment variables.');
+  process.exit(1);
+}
+
+if (ADMIN_PASSWORD.length < 8) {
+  console.error('Admin password must be at least 8 characters long.');
+  process.exit(1);
+}
 
 async function main() {
   let pool;
@@ -67,8 +80,8 @@ async function main() {
     client.release();
     console.log(`\n======================================================`);
     console.log(`SUCCESS!`);
-    console.log(`Admin Email:    ${ADMIN_EMAIL}`);
-    console.log(`Admin Password: ${ADMIN_PASSWORD}`);
+    console.log(`Admin Email: ${ADMIN_EMAIL}`);
+    console.log(`Admin Role:  admin`);
     console.log(`======================================================`);
   } catch (err) {
     console.error(`Error executing script:`, err);

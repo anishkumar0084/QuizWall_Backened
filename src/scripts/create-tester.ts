@@ -2,14 +2,12 @@
  * Creates a regular tester user in the database for Play Store reviewers.
  *
  * Usage:
- *   npm run create-tester [email] [password] [name]
+ *   npm run create-tester -- <email> <password> [name]
  *
- * Example (Default):
- *   npm run create-tester
- *   (Creates tester@quizwala.com / TesterPassword@123)
+ * Example:
+ *   npm run create-tester -- tester@yourdomain.com 'StrongPassword123!' "Reviewer User"
  *
- * Example (Custom):
- *   npm run create-tester -- custom@test.com Password123 "Reviewer User"
+ * Or set TESTER_EMAIL, TESTER_PASSWORD, and optionally TESTER_NAME in your environment.
  */
 import * as dotenv from 'dotenv';
 import path from 'path';
@@ -29,12 +27,19 @@ async function ensureLeaderboardRow(userId: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const email = process.argv[2] || 'tester@quizwala.com';
-  const password = process.argv[3] || 'TesterPassword@123';
-  const name = process.argv[4] || 'Play Store Tester';
+  const email = process.argv[2] || process.env.TESTER_EMAIL;
+  const password = process.argv[3] || process.env.TESTER_PASSWORD;
+  const name = process.argv[4] || process.env.TESTER_NAME || 'Play Store Tester';
 
-  if (password.length < 6) {
-    console.error('Password must be at least 6 characters.');
+  if (!email || !password) {
+    console.error('Usage: npm run create-tester -- <email> <password> [name]');
+    console.error('Or set TESTER_EMAIL and TESTER_PASSWORD environment variables.');
+    process.exitCode = 1;
+    return;
+  }
+
+  if (password.length < 8) {
+    console.error('Password must be at least 8 characters.');
     process.exitCode = 1;
     return;
   }
@@ -50,8 +55,7 @@ async function main(): Promise<void> {
     );
     await ensureLeaderboardRow(userId);
     console.log(`\nUpdated existing tester user:`);
-    console.log(`Email:    ${email}`);
-    console.log(`Password: ${password}`);
+    console.log(`Email: ${email}`);
   } else {
     const ins = await query<{ id: string }>(
       `INSERT INTO users (name, email, password_hash, role, target_exam)
@@ -62,9 +66,8 @@ async function main(): Promise<void> {
     const userId = ins.rows[0].id;
     await ensureLeaderboardRow(userId);
     console.log(`\nCreated new tester user:`);
-    console.log(`Email:    ${email}`);
-    console.log(`Password: ${password}`);
-    console.log(`Name:     ${name}`);
+    console.log(`Email: ${email}`);
+    console.log(`Name:  ${name}`);
   }
 
   console.log('\nYou can now provide these credentials to Google Play Store testers.');
