@@ -186,4 +186,11 @@ export const config = {
     1,
     parseInt(process.env.RATE_LIMIT_AUTH_MAX || '60', 10)
   ),
+  /** SMTP email delivery for password reset OTP in production */
+  SMTP_HOST: (process.env.SMTP_HOST || '').trim(),
+  SMTP_PORT: parseInt(process.env.SMTP_PORT || '587', 10),
+  SMTP_USER: (process.env.SMTP_USER || '').trim(),
+  SMTP_PASS: (process.env.SMTP_PASS || process.env.SMTP_PASSWORD || '').trim(),
+  SMTP_FROM: (process.env.SMTP_FROM || 'QuizWala <noreply@quizwala.com>').trim(),
+  SMTP_SECURE: process.env.SMTP_SECURE === 'true' || process.env.SMTP_PORT === '465',
 };

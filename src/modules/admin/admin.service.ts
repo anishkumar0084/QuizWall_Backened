@@ -1,10 +1,11 @@
 import { Prisma } from '@prisma/client';
-import { query } from '../../config/database';
+import { pool, query } from '../../config/database';
 import { prisma } from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { normalizeStudyGoalSlug } from '../../utils/studyGoal.util';
 import { invalidateLeaderboardCaches } from '../leaderboard/leaderboard.service';
 import { geminiService } from '../ai/gemini.service';
+import { sendNotificationToUser } from '../notifications/fcm-admin.service';
 
 export class AdminService {
   async getDashboardStats() {
@@ -217,6 +218,158 @@ export class AdminService {
     return r.rows[0];
   }
 
+  async getAdminLeaderboard(page = 1, limit = 25, targetExam = '', search = '') {
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const safePage = Math.max(1, page);
+    const offset = (safePage - 1) * safeLimit;
+
+    const conditions: string[] = ['u.is_active = true'];
+    const params: unknown[] = [];
+
+    // Filter out bots and test users
+    conditions.push(`NOT (
+      u.role IN ('admin', 'test', 'tester')
+      OR u.email ILIKE '%test%'
+      OR u.email ILIKE '%example.com%'
+      OR u.email = 'bot@nebulaquiz.com'
+      OR u.name ILIKE '%test%'
+      OR u.name ILIKE '%tester%'
+      OR u.name ILIKE '%Load Player%'
+    )`);
+
+    if (targetExam && targetExam.toLowerCase() !== 'all') {
+      params.push(targetExam.trim().toLowerCase());
+      conditions.push(`LOWER(TRIM(u.target_exam)) = ${params.length}`);
+    }
+
+    if (search && search.trim()) {
+      params.push(`%${search.trim()}%`);
+      conditions.push(`(u.name ILIKE ${params.length} OR u.email ILIKE ${params.length})`);
+    }
+
+    const whereClause = conditions.join(' AND ');
+
+    const countSql = `
+      SELECT COUNT(*)::int AS n
+      FROM leaderboard lb
+      INNER JOIN users u ON u.id = lb.user_id
+      WHERE ${whereClause}
+    `;
+    const countRes = await query(countSql, params);
+    const total = (countRes.rows[0] as { n: number })?.n || 0;
+
+    params.push(safeLimit);
+    const limitIdx = params.length;
+    params.push(offset);
+    const offsetIdx = params.length;
+
+    const itemsSql = `
+      WITH ranked AS (
+        SELECT lb.user_id,
+               u.name,
+               u.email,
+               u.target_exam,
+               u.current_streak,
+               u.gems,
+               u.is_active,
+               lb.total_score,
+               lb.total_quizzes,
+               lb.avg_score,
+               lb.updated_at,
+               ROW_NUMBER() OVER (ORDER BY lb.total_score DESC NULLS LAST, lb.updated_at ASC) AS rank
+        FROM leaderboard lb
+        INNER JOIN users u ON u.id = lb.user_id
+        WHERE ${whereClause}
+      )
+      SELECT rank, user_id, name, email, target_exam, current_streak, gems, is_active,
+             total_score, total_quizzes, avg_score, updated_at
+      FROM ranked
+      ORDER BY rank ASC
+      LIMIT ${limitIdx} OFFSET ${offsetIdx}
+    `;
+    const itemsRes = await query(itemsSql, params);
+
+    return {
+      items: itemsRes.rows.map((row) => ({
+        rank: Number(row.rank),
+        userId: String(row.user_id),
+        name: String(row.name),
+        email: String(row.email),
+        targetExam: String(row.target_exam || 'general'),
+        currentStreak: Number(row.current_streak || 0),
+        gems: Number(row.gems || 0),
+        isActive: Boolean(row.is_active),
+        totalScore: Number(row.total_score || 0),
+        totalQuizzes: Number(row.total_quizzes || 0),
+        avgScore: Number(row.avg_score || 0),
+        updatedAt: row.updated_at,
+      })),
+      total,
+      page: safePage,
+      limit: safeLimit,
+    };
+  }
+
+  async rewardLeaderboardUser(userId: string, input: { gems?: number; bonusScore?: number; note?: string }) {
+    const userRes = await query(`SELECT id, name, email, gems, total_score FROM users WHERE id = $1`, [userId]);
+    if (userRes.rows.length === 0) {
+      throw new HttpError(404, 'User not found');
+    }
+
+    const gemsToAdd = Math.max(0, parseInt(String(input.gems || 0), 10));
+    const bonusScoreToAdd = Math.max(0, parseInt(String(input.bonusScore || 0), 10));
+
+    if (gemsToAdd === 0 && bonusScoreToAdd === 0) {
+      throw new HttpError(400, 'Please specify gems or bonusScore greater than 0');
+    }
+
+    if (gemsToAdd > 0) {
+      await query(`UPDATE users SET gems = gems + $1 WHERE id = $2`, [gemsToAdd, userId]);
+    }
+
+    if (bonusScoreToAdd > 0) {
+      await query(`UPDATE users SET total_score = total_score + $1 WHERE id = $2`, [bonusScoreToAdd, userId]);
+      await query(
+        `UPDATE leaderboard SET total_score = total_score + $1, updated_at = NOW() WHERE user_id = $2`,
+        [bonusScoreToAdd, userId]
+      );
+      await invalidateLeaderboardCaches();
+    }
+
+    try {
+      const title = 'Leaderboard Reward! 🎁';
+      const body = input.note?.trim() ||
+        `Congratulations! You received ${gemsToAdd > 0 ? `${gemsToAdd} gems` : ''}${gemsToAdd > 0 && bonusScoreToAdd > 0 ? ' & ' : ''}${bonusScoreToAdd > 0 ? `${bonusScoreToAdd} bonus points` : ''} from QuizWala Admin!`;
+      await sendNotificationToUser(userId, title, body, { route: '/home/leaderboard' });
+    } catch {
+      // Non-blocking notification
+    }
+
+    const updated = await query(
+      `SELECT u.id, u.name, u.email, u.gems, u.total_score, lb.total_score AS leaderboard_score
+       FROM users u
+       LEFT JOIN leaderboard lb ON lb.user_id = u.id
+       WHERE u.id = $1`,
+      [userId]
+    );
+
+    return updated.rows[0];
+  }
+
+  async resetLeaderboardUserScore(userId: string, reason?: string) {
+    const userRes = await query(`SELECT id, name, email FROM users WHERE id = $1`, [userId]);
+    if (userRes.rows.length === 0) {
+      throw new HttpError(404, 'User not found');
+    }
+
+    await query(`UPDATE users SET total_score = 0 WHERE id = $1`, [userId]);
+    await query(`UPDATE leaderboard SET total_score = 0, avg_score = 0, updated_at = NOW() WHERE user_id = $1`, [userId]);
+    await invalidateLeaderboardCaches();
+
+    return { success: true, userId, message: 'User score reset to 0 successfully' };
+  }
+
+
   async deleteUser(userId: string) {
     const r = await query(
       `DELETE FROM users WHERE id = $1 RETURNING id, name, email`,
@@ -277,33 +430,40 @@ export class AdminService {
     page = 1,
     limit = 20,
     difficulty?: string,
-    status: 'all' | 'active' | 'inactive' = 'all'
+    status: 'all' | 'active' | 'inactive' = 'all',
+    search?: string
   ) {
     const safeLimit = Math.min(Math.max(1, limit), 100);
     const safePage = Math.max(1, page);
     const offset = (safePage - 1) * safeLimit;
-    const activeClause =
-      status === 'active'
-        ? 'AND is_active = true'
-        : status === 'inactive'
-          ? 'AND is_active = false'
-          : '';
-    const diffClause = difficulty ? 'AND difficulty = $4' : '';
-    const params: unknown[] = [categoryId, safeLimit, offset];
-    if (difficulty) params.push(difficulty);
+    
+    const conditions: string[] = ['category_id = $1'];
+    const filterParams: unknown[] = [categoryId];
 
-    const r = await query(
-      `SELECT * FROM questions WHERE category_id = $1 ${activeClause} ${diffClause}
-       ORDER BY is_active DESC, created_at DESC LIMIT $2 OFFSET $3`,
-      params
-    );
-    const countParams: unknown[] = [categoryId];
-    let countSql = `SELECT COUNT(*)::int AS n FROM questions WHERE category_id = $1 ${activeClause}`;
-    if (difficulty) {
-      countSql += ' AND difficulty = $2';
-      countParams.push(difficulty);
+    if (status === 'active') {
+      conditions.push('is_active = true');
+    } else if (status === 'inactive') {
+      conditions.push('is_active = false');
     }
-    const c = await query(countSql, countParams);
+
+    if (difficulty && difficulty !== 'all') {
+      filterParams.push(difficulty);
+      conditions.push(`difficulty = $${filterParams.length}`);
+    }
+
+    if (search && search.trim()) {
+      filterParams.push(`%${search.trim()}%`);
+      conditions.push(`question ILIKE $${filterParams.length}`);
+    }
+
+    const whereClause = conditions.join(' AND ');
+
+    const countSql = `SELECT COUNT(*)::int AS n FROM questions WHERE ${whereClause}`;
+    const c = await query(countSql, filterParams);
+
+    const queryParams = [...filterParams, safeLimit, offset];
+    const dataSql = `SELECT * FROM questions WHERE ${whereClause} ORDER BY is_active DESC, created_at DESC LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`;
+    const r = await query(dataSql, queryParams);
     return { items: r.rows, total: (c.rows[0] as { n: number }).n, page: safePage, limit: safeLimit };
   }
 
@@ -355,6 +515,78 @@ export class AdminService {
     );
     await this.syncCategoryQuestionCount(input.categoryId);
     return r.rows[0];
+  }
+
+  async bulkCreateQuestions(input: {
+    categoryId: string;
+    questions: Array<{
+      question: string;
+      optionA: string;
+      optionB: string;
+      optionC: string;
+      optionD: string;
+      correctOption: string;
+      difficulty?: string;
+      language?: string;
+      explanation?: string | null;
+    }>;
+  }): Promise<{ inserted: number; categoryId: string }> {
+    const cat = await query(`SELECT id FROM categories WHERE id = $1`, [input.categoryId]);
+    if (cat.rows.length === 0) {
+      throw new HttpError(404, 'Category not found');
+    }
+    if (!Array.isArray(input.questions) || input.questions.length === 0) {
+      throw new HttpError(400, 'Questions array must not be empty');
+    }
+    if (input.questions.length > 500) {
+      throw new HttpError(400, 'Maximum 500 questions allowed per bulk upload batch');
+    }
+
+    const client = await pool.connect();
+    let inserted = 0;
+    try {
+      await client.query('BEGIN');
+      for (const q of input.questions) {
+        const questionText = String(q.question || '').trim();
+        const optA = String(q.optionA || '').trim();
+        const optB = String(q.optionB || '').trim();
+        const optC = String(q.optionC || '').trim();
+        const optD = String(q.optionD || '').trim();
+        const correct = String(q.correctOption || 'A').toUpperCase().trim();
+        const diff = ['easy', 'hard'].includes(String(q.difficulty).toLowerCase())
+          ? String(q.difficulty).toLowerCase()
+          : 'medium';
+        const lang = String(q.language || 'en').toLowerCase().trim();
+        const exp = q.explanation ? String(q.explanation).trim() : null;
+
+        if (!questionText || !optA || !optB || !optC || !optD || !['A', 'B', 'C', 'D'].includes(correct)) {
+          continue;
+        }
+
+        await client.query(
+          `INSERT INTO questions (
+            category_id, question, option_a, option_b, option_c, option_d,
+            correct_option, explanation, difficulty, language, source, is_active
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'csv_bulk',true)`,
+          [input.categoryId, questionText, optA, optB, optC, optD, correct, exp, diff, lang]
+        );
+        inserted++;
+      }
+      await client.query(
+        `UPDATE categories SET question_count = (
+          SELECT COUNT(*)::int FROM questions WHERE category_id = $1 AND is_active = true
+        ) WHERE id = $1`,
+        [input.categoryId]
+      );
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+
+    return { inserted, categoryId: input.categoryId };
   }
 
   async updateQuestion(

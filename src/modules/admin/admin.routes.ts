@@ -22,6 +22,9 @@ r.post('/study-goals', createStudyGoalValidator, validate, ctrl.createStudyGoal)
 r.patch('/study-goals/:slug', ctrl.patchStudyGoal);
 r.get('/friend-challenges', ctrl.listFriendChallenges);
 r.get('/users', ctrl.getUsers);
+r.get('/leaderboard', ctrl.getLeaderboard);
+r.post('/leaderboard/reward', ctrl.rewardLeaderboardUser);
+r.post('/leaderboard/reset-score', ctrl.resetLeaderboardUserScore);
 r.get('/suspicious-logs', ctrl.getSuspiciousLogs);
 r.patch('/users/:id/toggle', ctrl.toggleUser);
 r.delete('/users/:id', ctrl.deleteUser);
@@ -35,6 +38,7 @@ r.get('/settings/firebase-status', ctrl.getFirebaseStatus);
 r.post('/notifications/broadcast', ctrl.postBroadcastNotification);
 r.post('/notifications/user', ctrl.postUserNotification);
 r.get('/questions', ctrl.listQuestions);
+r.post('/questions/bulk', ctrl.bulkCreateQuestions);
 r.post('/questions', createQuestionValidator, validate, ctrl.createQuestion);
 r.put('/questions/:id', updateQuestionValidator, validate, ctrl.updateQuestion);
 r.patch('/questions/:id/restore', restoreQuestionValidator, validate, ctrl.restoreQuestion);

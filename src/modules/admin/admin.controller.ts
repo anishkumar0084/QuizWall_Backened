@@ -139,7 +139,8 @@ export async function listQuestions(req: AuthenticatedRequest, res: Response): P
   const statusRaw = String(req.query.status || 'all');
   const status =
     statusRaw === 'active' || statusRaw === 'inactive' ? statusRaw : ('all' as const);
-  const data = await adminService.getQuestions(categoryId, page, limit, difficulty, status);
+  const search = req.query.search ? String(req.query.search) : undefined;
+  const data = await adminService.getQuestions(categoryId, page, limit, difficulty, status, search);
   success(res, data);
 }
 
@@ -158,6 +159,32 @@ export async function createQuestion(req: AuthenticatedRequest, res: Response): 
     explanation: typeof b.explanation === 'string' ? b.explanation : null,
   });
   success(res, data, 'Created', 201);
+}
+
+export async function bulkCreateQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const b = req.body as {
+    categoryId?: string;
+    questions?: Array<{
+      question: string;
+      optionA: string;
+      optionB: string;
+      optionC: string;
+      optionD: string;
+      correctOption: string;
+      difficulty?: string;
+      language?: string;
+      explanation?: string | null;
+    }>;
+  };
+  if (!b.categoryId || !Array.isArray(b.questions) || b.questions.length === 0) {
+    res.status(400).json({ success: false, message: 'categoryId and non-empty questions array are required' });
+    return;
+  }
+  const data = await adminService.bulkCreateQuestions({
+    categoryId: String(b.categoryId),
+    questions: b.questions,
+  });
+  success(res, data, 'Questions uploaded successfully', 201);
 }
 
 export async function updateQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -341,4 +368,46 @@ export async function getSuspiciousLogs(req: AuthenticatedRequest, res: Response
 export async function autonomousSync(req: AuthenticatedRequest, res: Response): Promise<void> {
   const result = await adminService.autonomousSync();
   success(res, result, 'Autonomous admin sync completed');
+}
+
+export async function getLeaderboard(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const page = Math.max(1, parseInt(String(req.query.page || '1'), 10));
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '25'), 10)));
+  const targetExam = typeof req.query.targetExam === 'string' ? req.query.targetExam : '';
+  const search = typeof req.query.search === 'string' ? req.query.search : '';
+
+  const data = await adminService.getAdminLeaderboard(page, limit, targetExam, search);
+  success(res, data);
+}
+
+export async function rewardLeaderboardUser(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { userId, gems, bonusScore, note } = req.body as {
+    userId?: string;
+    gems?: number;
+    bonusScore?: number;
+    note?: string;
+  };
+  if (!userId?.trim()) {
+    res.status(400).json({ success: false, message: 'userId is required' });
+    return;
+  }
+  const data = await adminService.rewardLeaderboardUser(userId.trim(), {
+    gems: gems ? Number(gems) : 0,
+    bonusScore: bonusScore ? Number(bonusScore) : 0,
+    note: note?.trim(),
+  });
+  success(res, data, 'User rewarded successfully');
+}
+
+export async function resetLeaderboardUserScore(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { userId, reason } = req.body as {
+    userId?: string;
+    reason?: string;
+  };
+  if (!userId?.trim()) {
+    res.status(400).json({ success: false, message: 'userId is required' });
+    return;
+  }
+  const data = await adminService.resetLeaderboardUserScore(userId.trim(), reason?.trim());
+  success(res, data, 'User score reset successfully');
 }

@@ -3,13 +3,19 @@ import { deleteCache, deleteCacheByPattern, getCache, setCache } from '../../uti
 import { sendNotificationToUser } from '../notifications/fcm-admin.service';
 import { logger } from '../../config/logger';
 
-const TTL = 300;
+const TTL = 45;
 
 function goalLeaderboardKey(goalSlug: string): string {
   return `leaderboard:goal:${goalSlug}`;
 }
 
+let lastInvalidation = 0;
 export async function invalidateLeaderboardCaches(): Promise<void> {
+  const now = Date.now();
+  if (now - lastInvalidation < 30_000) {
+    return;
+  }
+  lastInvalidation = now;
   await deleteCacheByPattern('leaderboard:goal:*');
   await deleteCache('leaderboard:global');
 }
