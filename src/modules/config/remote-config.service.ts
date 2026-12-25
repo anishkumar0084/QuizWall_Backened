@@ -473,11 +473,17 @@ export class RemoteConfigService {
       apple_iap_enabled: patch.appleIapEnabled ?? cur.apple_iap_enabled,
       payments_test_mode: patch.paymentsTestMode ?? cur.payments_test_mode,
       gem_packs_json:
-        patch.gemPacksJson !== undefined ? JSON.stringify(patch.gemPacksJson) : cur.gem_packs_json,
+        patch.gemPacksJson !== undefined
+          ? JSON.stringify(patch.gemPacksJson)
+          : typeof cur.gem_packs_json === 'string'
+            ? cur.gem_packs_json
+            : JSON.stringify(cur.gem_packs_json ?? DEFAULT_GEM_PACKS),
       subscription_plans_json:
         patch.subscriptionPlansJson !== undefined
           ? JSON.stringify(patch.subscriptionPlansJson)
-          : cur.subscription_plans_json,
+          : typeof cur.subscription_plans_json === 'string'
+            ? cur.subscription_plans_json
+            : JSON.stringify(cur.subscription_plans_json ?? DEFAULT_PLANS),
       revenuecat_enabled: patch.revenuecatEnabled ?? cur.revenuecat_enabled,
       revenuecat_api_key_android:
         patch.revenuecatApiKeyAndroid !== undefined
