@@ -193,4 +193,6 @@ export const config = {
   SMTP_PASS: (process.env.SMTP_PASS || process.env.SMTP_PASSWORD || '').trim(),
   SMTP_FROM: (process.env.SMTP_FROM || 'QuizWala <noreply@quizwala.com>').trim(),
   SMTP_SECURE: process.env.SMTP_SECURE === 'true' || process.env.SMTP_PORT === '465',
+  /** Optional shared secret set in RevenueCat webhook Authorization header */
+  REVENUECAT_WEBHOOK_SECRET: (process.env.REVENUECAT_WEBHOOK_SECRET || '').trim(),
 };

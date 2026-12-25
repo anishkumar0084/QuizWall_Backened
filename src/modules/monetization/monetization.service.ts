@@ -65,16 +65,13 @@ export async function getNudge(userId: string) {
     return { action: 'none' };
   }
 
-  // Start of day in IST (represented as UTC timestamp for querying the DB)
-  const now = new Date();
-  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-  const istOffset = 5.5;
-  const istStartOfDay = new Date(utc + 3600000 * istOffset);
-  istStartOfDay.setHours(0, 0, 0, 0);
-  const utcStartOfDay = new Date(istStartOfDay.getTime() - 3600000 * istOffset);
+  // Start of day in IST (represented as UTC timestamp, independent of server OS timezone)
+  const { utcStartOfDay, istDateString, istTime, istOffsetMs: IST_OFFSET_MS } = getIstDayWindow();
 
-  const istTime = new Date(utc + 3600000 * istOffset);
-  const istDateString = istTime.toISOString().split('T')[0];
+  const remoteConfig = await remoteConfigService.getRow();
+  const baseFreeQuestions = Math.max(5, Number(remoteConfig.daily_free_questions_limit) || 20);
+  const baseFreeBattles = Math.max(1, Number(remoteConfig.daily_free_battles_limit) || 2);
+  const adFreeGraceDays = Math.max(0, Number(remoteConfig.ad_free_grace_days ?? 3));
 
   // Fetch today's purchased extra limits
   const extraLimitsRes = await query<{ extra_questions: number; extra_battles: number }>(
@@ -86,8 +83,8 @@ export async function getNudge(userId: string) {
   const extraQuestions = Number(extraLimitsRes.rows[0]?.extra_questions || 0);
   const extraBattles = Number(extraLimitsRes.rows[0]?.extra_battles || 0);
 
-  const allowedQuestions = 20 + extraQuestions;
-  const allowedBattles = 2 + extraBattles;
+  const allowedQuestions = baseFreeQuestions + extraQuestions;
+  const allowedBattles = baseFreeBattles + extraBattles;
 
   // Check today's questions limit
   const todayQuestionsRes = await query<{ sum: string | null }>(
@@ -101,7 +98,7 @@ export async function getNudge(userId: string) {
     return { 
       action: 'trigger_limit_block', 
       limitType: 'questions',
-      message: 'Aapne aaj ki 20 questions ki limit poori kar li hai! Premium lein aur unlimited tests dein.' 
+      message: `Aapne aaj ki ${baseFreeQuestions} questions ki limit poori kar li hai! Premium lein aur unlimited tests dein.` 
     };
   }
 
@@ -117,17 +114,17 @@ export async function getNudge(userId: string) {
     return { 
       action: 'trigger_limit_block', 
       limitType: 'battles',
-      message: 'Aapne aaj ki 2 live battles ki limit poori kar li hai! Premium ke saath unlimited battles khelein.' 
+      message: `Aapne aaj ki ${baseFreeBattles} live battles ki limit poori kar li hai! Premium ke saath unlimited battles khelein.` 
     };
   }
 
-  // Calculate IST (UTC+5:30) for Streak Savior
-  const istHour = istTime.getHours();
+  // Calculate IST (UTC+5:30) hour reliably regardless of server timezone
+  const istHour = istTime.getUTCHours();
 
   let playedToday = false;
   if (user.last_played_at) {
     const lastPlayedDate = new Date(user.last_played_at);
-    const lastPlayedIst = new Date(lastPlayedDate.getTime() + 3600000 * istOffset);
+    const lastPlayedIst = new Date(lastPlayedDate.getTime() + IST_OFFSET_MS);
     playedToday = 
       lastPlayedIst.getUTCDate() === istTime.getUTCDate() &&
       lastPlayedIst.getUTCMonth() === istTime.getUTCMonth() &&
@@ -189,11 +186,10 @@ export async function getNudge(userId: string) {
   const diffMs = Date.now() - createdDate.getTime();
   const diffDays = diffMs / (1000 * 60 * 60 * 24);
 
-  if (diffDays < 3) {
+  if (diffDays < adFreeGraceDays) {
     return { action: 'none' };
   }
 
-  const remoteConfig = await remoteConfigService.getRow();
   return {
     action: 'trigger_ads',
     adConfig: {
@@ -206,6 +202,19 @@ export async function getNudge(userId: string) {
       rewardedUnitId: remoteConfig.admob_rewarded_unit_id,
     }
   };
+}
+
+function getIstDayWindow() {
+  const istOffsetMs = 5.5 * 3600 * 1000;
+  const istTime = new Date(Date.now() + istOffsetMs);
+  const istStartOfDayUtcMs = Date.UTC(
+    istTime.getUTCFullYear(),
+    istTime.getUTCMonth(),
+    istTime.getUTCDate()
+  );
+  const utcStartOfDay = new Date(istStartOfDayUtcMs - istOffsetMs);
+  const istDateString = istTime.toISOString().split('T')[0];
+  return { utcStartOfDay, istDateString, istTime, istOffsetMs };
 }
 
 export async function checkQuestionsLimit(userId: string): Promise<{ blocked: boolean; played: number; allowed: number }> {
@@ -221,16 +230,9 @@ export async function checkQuestionsLimit(userId: string): Promise<{ blocked: bo
     return { blocked: false, played: 0, allowed: Infinity };
   }
 
-  // Calculate start of day in IST (represented as UTC timestamp)
-  const now = new Date();
-  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-  const istOffset = 5.5;
-  const istStartOfDay = new Date(utc + 3600000 * istOffset);
-  istStartOfDay.setHours(0, 0, 0, 0);
-  const utcStartOfDay = new Date(istStartOfDay.getTime() - 3600000 * istOffset);
-
-  const istTime = new Date(utc + 3600000 * istOffset);
-  const istDateString = istTime.toISOString().split('T')[0];
+  const { utcStartOfDay, istDateString } = getIstDayWindow();
+  const remoteConfig = await remoteConfigService.getRow();
+  const baseFreeQuestions = Math.max(5, Number(remoteConfig.daily_free_questions_limit) || 20);
 
   const extraLimitsRes = await query<{ extra_questions: number }>(
     `SELECT extra_questions 
@@ -239,7 +241,7 @@ export async function checkQuestionsLimit(userId: string): Promise<{ blocked: bo
     [userId, istDateString]
   );
   const extraQuestions = Number(extraLimitsRes.rows[0]?.extra_questions || 0);
-  const allowedQuestions = 20 + extraQuestions;
+  const allowedQuestions = baseFreeQuestions + extraQuestions;
 
   const todayQuestionsRes = await query<{ sum: string | null }>(
     `SELECT SUM(total_questions) as sum 
@@ -269,16 +271,9 @@ export async function checkBattlesLimit(userId: string): Promise<{ blocked: bool
     return { blocked: false, played: 0, allowed: Infinity };
   }
 
-  // Calculate start of day in IST (represented as UTC timestamp)
-  const now = new Date();
-  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-  const istOffset = 5.5;
-  const istStartOfDay = new Date(utc + 3600000 * istOffset);
-  istStartOfDay.setHours(0, 0, 0, 0);
-  const utcStartOfDay = new Date(istStartOfDay.getTime() - 3600000 * istOffset);
-
-  const istTime = new Date(utc + 3600000 * istOffset);
-  const istDateString = istTime.toISOString().split('T')[0];
+  const { utcStartOfDay, istDateString } = getIstDayWindow();
+  const remoteConfig = await remoteConfigService.getRow();
+  const baseFreeBattles = Math.max(1, Number(remoteConfig.daily_free_battles_limit) || 2);
 
   const extraLimitsRes = await query<{ extra_battles: number }>(
     `SELECT extra_battles 
@@ -287,7 +282,7 @@ export async function checkBattlesLimit(userId: string): Promise<{ blocked: bool
     [userId, istDateString]
   );
   const extraBattles = Number(extraLimitsRes.rows[0]?.extra_battles || 0);
-  const allowedBattles = 2 + extraBattles;
+  const allowedBattles = baseFreeBattles + extraBattles;
 
   const todayBattlesRes = await query<{ count: string }>(
     `SELECT COUNT(*) as count 

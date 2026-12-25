@@ -487,4 +487,42 @@ export async function ensureOptionalTables(): Promise<void> {
     );
   `);
   logger.info('Schema guard: question_reports table ready');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS revenuecat_webhook_events (
+      event_id    VARCHAR(128) PRIMARY KEY,
+      event_type  VARCHAR(64) NOT NULL,
+      user_id     UUID,
+      product_id  VARCHAR(128),
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  logger.info('Schema guard: revenuecat_webhook_events table ready');
+
+  // Server-driven community, sharing, and retention knobs (zero app update needed)
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS telegram_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS telegram_url TEXT NOT NULL DEFAULT 'https://t.me/nebulaquizai';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS telegram_title TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS telegram_subtitle TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS share_app_url TEXT NOT NULL DEFAULT 'https://apncodix.com/site/nebulaquiz-ai';
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS daily_free_questions_limit INTEGER NOT NULL DEFAULT 40;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS daily_free_battles_limit INTEGER NOT NULL DEFAULT 5;
+  `);
+  await pool.query(`
+    ALTER TABLE app_remote_config ADD COLUMN IF NOT EXISTS ad_free_grace_days INTEGER NOT NULL DEFAULT 2;
+  `);
+  logger.info('Schema guard: app_remote_config community & retention columns ready');
 }

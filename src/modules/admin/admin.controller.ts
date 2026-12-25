@@ -276,6 +276,14 @@ export async function putRemoteSettings(req: AuthenticatedRequest, res: Response
   if (typeof b.revenuecatApiKeyAndroid === 'string') patch.revenuecatApiKeyAndroid = b.revenuecatApiKeyAndroid.trim();
   if (typeof b.revenuecatApiKeyIos === 'string') patch.revenuecatApiKeyIos = b.revenuecatApiKeyIos.trim();
   if (typeof b.revenuecatEntitlementId === 'string') patch.revenuecatEntitlementId = b.revenuecatEntitlementId.trim();
+  if (typeof b.telegramEnabled === 'boolean') patch.telegramEnabled = b.telegramEnabled;
+  if (typeof b.telegramUrl === 'string') patch.telegramUrl = b.telegramUrl.trim();
+  if (typeof b.telegramTitle === 'string') patch.telegramTitle = b.telegramTitle.trim();
+  if (typeof b.telegramSubtitle === 'string') patch.telegramSubtitle = b.telegramSubtitle.trim();
+  if (typeof b.shareAppUrl === 'string') patch.shareAppUrl = b.shareAppUrl.trim();
+  if (typeof b.dailyFreeQuestionsLimit === 'number') patch.dailyFreeQuestionsLimit = Math.max(5, Math.floor(b.dailyFreeQuestionsLimit));
+  if (typeof b.dailyFreeBattlesLimit === 'number') patch.dailyFreeBattlesLimit = Math.max(1, Math.floor(b.dailyFreeBattlesLimit));
+  if (typeof b.adFreeGraceDays === 'number') patch.adFreeGraceDays = Math.max(0, Math.floor(b.adFreeGraceDays));
   if (Array.isArray(b.gemPacks)) patch.gemPacksJson = b.gemPacks as NonNullable<typeof patch.gemPacksJson>;
   if (Array.isArray(b.subscriptionPlans)) {
     patch.subscriptionPlansJson = b.subscriptionPlans as NonNullable<typeof patch.subscriptionPlansJson>;

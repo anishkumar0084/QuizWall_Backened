@@ -54,6 +54,14 @@ export interface RemoteConfigRow {
   revenuecat_api_key_ios: string;
   revenuecat_entitlement_id: string;
   gemini_api_key: string;
+  telegram_enabled: boolean;
+  telegram_url: string;
+  telegram_title: string;
+  telegram_subtitle: string;
+  share_app_url: string;
+  daily_free_questions_limit: number;
+  daily_free_battles_limit: number;
+  ad_free_grace_days: number;
   updated_at: Date | string | null;
 }
 
@@ -114,6 +122,14 @@ export interface MobilePublicConfig {
   announcementBody: string;
   announcementRoute: string;
   defaultFcmTopic: string;
+  telegramEnabled: boolean;
+  telegramUrl: string;
+  telegramTitle: string;
+  telegramSubtitle: string;
+  shareAppUrl: string;
+  dailyFreeQuestionsLimit: number;
+  dailyFreeBattlesLimit: number;
+  adFreeGraceDays: number;
   payments: MobilePaymentsConfig;
   updatedAt: string | null;
 }
@@ -164,6 +180,14 @@ export type RemoteConfigPatch = Partial<{
   revenuecatApiKeyIos: string;
   revenuecatEntitlementId: string;
   geminiApiKey?: string;
+  telegramEnabled: boolean;
+  telegramUrl: string;
+  telegramTitle: string;
+  telegramSubtitle: string;
+  shareAppUrl: string;
+  dailyFreeQuestionsLimit: number;
+  dailyFreeBattlesLimit: number;
+  adFreeGraceDays: number;
 }>;
 
 export interface EffectiveEconomy {
@@ -189,6 +213,8 @@ const SELECT_COLS = `
   gem_packs_json, subscription_plans_json,
   revenuecat_enabled, revenuecat_api_key_android, revenuecat_api_key_ios, revenuecat_entitlement_id,
   gemini_api_key,
+  telegram_enabled, telegram_url, telegram_title, telegram_subtitle,
+  share_app_url, daily_free_questions_limit, daily_free_battles_limit, ad_free_grace_days,
   updated_at
 `;
 
@@ -239,6 +265,14 @@ function defaultRow(): RemoteConfigRow {
     revenuecat_api_key_ios: '',
     revenuecat_entitlement_id: 'premium',
     gemini_api_key: '',
+    telegram_enabled: true,
+    telegram_url: 'https://t.me/nebulaquizai',
+    telegram_title: '',
+    telegram_subtitle: '',
+    share_app_url: 'https://apncodix.com/site/nebulaquiz-ai',
+    daily_free_questions_limit: 40,
+    daily_free_battles_limit: 5,
+    ad_free_grace_days: 2,
     updated_at: null,
   };
 }
@@ -311,6 +345,14 @@ export class RemoteConfigService {
       announcementBody: row.announcement_body ?? '',
       announcementRoute: row.announcement_route ?? '',
       defaultFcmTopic: row.default_fcm_topic ?? 'nebulaquiz_general',
+      telegramEnabled: row.telegram_enabled ?? true,
+      telegramUrl: row.telegram_url ?? 'https://t.me/nebulaquizai',
+      telegramTitle: row.telegram_title ?? '',
+      telegramSubtitle: row.telegram_subtitle ?? '',
+      shareAppUrl: row.share_app_url ?? 'https://apncodix.com/site/nebulaquiz-ai',
+      dailyFreeQuestionsLimit: Math.max(5, Number(row.daily_free_questions_limit) || 40),
+      dailyFreeBattlesLimit: Math.max(1, Number(row.daily_free_battles_limit) || 5),
+      adFreeGraceDays: Math.max(0, Number(row.ad_free_grace_days ?? 2)),
       payments: rowPaymentsPublic(row),
       updatedAt: updated,
     };
@@ -451,6 +493,21 @@ export class RemoteConfigService {
         patch.geminiApiKey !== undefined && patch.geminiApiKey.trim() !== ''
           ? patch.geminiApiKey.trim()
           : cur.gemini_api_key,
+      telegram_enabled: patch.telegramEnabled ?? cur.telegram_enabled ?? true,
+      telegram_url:
+        patch.telegramUrl !== undefined ? patch.telegramUrl : cur.telegram_url,
+      telegram_title:
+        patch.telegramTitle !== undefined ? patch.telegramTitle : cur.telegram_title,
+      telegram_subtitle:
+        patch.telegramSubtitle !== undefined ? patch.telegramSubtitle : cur.telegram_subtitle,
+      share_app_url:
+        patch.shareAppUrl !== undefined ? patch.shareAppUrl : cur.share_app_url,
+      daily_free_questions_limit:
+        patch.dailyFreeQuestionsLimit ?? cur.daily_free_questions_limit ?? 40,
+      daily_free_battles_limit:
+        patch.dailyFreeBattlesLimit ?? cur.daily_free_battles_limit ?? 5,
+      ad_free_grace_days:
+        patch.adFreeGraceDays ?? cur.ad_free_grace_days ?? 2,
     };
 
     await query(
@@ -500,6 +557,14 @@ export class RemoteConfigService {
         revenuecat_api_key_ios = $43,
         revenuecat_entitlement_id = $44,
         gemini_api_key = $45,
+        telegram_enabled = $46,
+        telegram_url = $47,
+        telegram_title = $48,
+        telegram_subtitle = $49,
+        share_app_url = $50,
+        daily_free_questions_limit = $51,
+        daily_free_battles_limit = $52,
+        ad_free_grace_days = $53,
         updated_at = NOW()
        WHERE id = 1`,
       [
@@ -548,6 +613,14 @@ export class RemoteConfigService {
         next.revenuecat_api_key_ios,
         next.revenuecat_entitlement_id,
         next.gemini_api_key,
+        next.telegram_enabled,
+        next.telegram_url,
+        next.telegram_title,
+        next.telegram_subtitle,
+        next.share_app_url,
+        next.daily_free_questions_limit,
+        next.daily_free_battles_limit,
+        next.ad_free_grace_days,
       ]
     );
     this.invalidateEconomyCache();

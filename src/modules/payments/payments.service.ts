@@ -303,70 +303,137 @@ export async function getOrderStatus(userId: string, orderId: string): Promise<{
   };
 }
 
-export async function handleRevenueCatWebhook(body: any): Promise<void> {
-  const rcEvent = body.event;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function handleRevenueCatWebhook(body: unknown): Promise<void> {
+  const payload = (body && typeof body === 'object' ? body : {}) as {
+    event?: {
+      id?: string;
+      type?: string;
+      app_user_id?: string;
+      original_app_user_id?: string;
+      product_id?: string;
+      expiration_at_ms?: number | null;
+    };
+  };
+  const rcEvent = payload.event;
   if (!rcEvent) {
     throw new HttpError(400, 'Invalid webhook payload structure');
   }
 
-  const type = rcEvent.type;
-  const userId = rcEvent.app_user_id;
-  const productId = rcEvent.product_id;
+  const eventId = typeof rcEvent.id === 'string' ? rcEvent.id.trim() : '';
+  const type = typeof rcEvent.type === 'string' ? rcEvent.type.trim() : '';
+  const rawUserId =
+    typeof rcEvent.app_user_id === 'string' ? rcEvent.app_user_id.trim() : '';
+  const fallbackUserId =
+    typeof rcEvent.original_app_user_id === 'string' ? rcEvent.original_app_user_id.trim() : '';
+  const userId = UUID_REGEX.test(rawUserId)
+    ? rawUserId
+    : UUID_REGEX.test(fallbackUserId)
+      ? fallbackUserId
+      : '';
+  const productId = typeof rcEvent.product_id === 'string' ? rcEvent.product_id.trim() : '';
 
-  logger.info('Processing RevenueCat webhook', { type, userId, productId });
+  logger.info('Processing RevenueCat webhook', { eventId, type, rawUserId, productId });
 
+  if (!userId) {
+    logger.warn('RevenueCat webhook ignored — app_user_id is not a valid UUID', {
+      eventId,
+      type,
+      rawUserId,
+    });
+    return;
+  }
+
+  const cfg = await getPaymentConfig();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
+    // Idempotency guard so retried webhooks never double-grant gems
+    if (eventId) {
+      const inserted = await client.query(
+        `INSERT INTO revenuecat_webhook_events (event_id, event_type, user_id, product_id)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (event_id) DO NOTHING
+         RETURNING event_id`,
+        [eventId, type || 'unknown', userId, productId || null]
+      );
+      if (inserted.rows.length === 0) {
+        logger.info('Duplicate RevenueCat webhook event skipped', { eventId });
+        await client.query('COMMIT');
+        return;
+      }
+    }
+
     // Verify if user exists
     const userCheck = await client.query(`SELECT id FROM users WHERE id = $1`, [userId]);
     if (userCheck.rows.length === 0) {
-      logger.warn('User from RevenueCat webhook not found in DB', { userId });
+      logger.warn('User from RevenueCat webhook not found in DB', { userId, eventId });
       await client.query('COMMIT');
       return;
     }
 
     if (type === 'NON_SUBSCRIPTION_PURCHASE') {
-      // Gems purchase
-      let gemsGranted = 0;
-      if (productId.includes('80')) {
-        gemsGranted = 80;
-      } else if (productId.includes('500')) {
-        gemsGranted = 500;
-      } else if (productId.includes('1200')) {
-        gemsGranted = 1200;
-      } else {
-        logger.warn('Unknown gems pack product ID', { productId });
+      // Resolve gem count from remote config first, fallback to SKU heuristics
+      const matchedPack = cfg.gemPacks.find(
+        (p) =>
+          p.id === productId ||
+          (p.playProductId && p.playProductId === productId) ||
+          (p.appStoreProductId && p.appStoreProductId === productId)
+      );
+      let gemsGranted = matchedPack ? matchedPack.gems : 0;
+      if (gemsGranted === 0 && productId) {
+        if (productId.includes('1200')) {
+          gemsGranted = 1200;
+        } else if (productId.includes('500')) {
+          gemsGranted = 500;
+        } else if (productId.includes('80')) {
+          gemsGranted = 80;
+        } else {
+          logger.warn('Unknown gems pack product ID', { productId });
+        }
       }
 
       if (gemsGranted > 0) {
-        await client.query(`UPDATE users SET gems = COALESCE(gems, 0) + $2 WHERE id = $1`, [userId, gemsGranted]);
-        logger.info('Gems granted to user via RevenueCat', { userId, gemsGranted });
+        await client.query(
+          `UPDATE users SET gems = COALESCE(gems, 0) + $2, updated_at = NOW() WHERE id = $1`,
+          [userId, gemsGranted]
+        );
+        logger.info('Gems granted to user via RevenueCat', { userId, gemsGranted, productId });
       }
     } else if (
       type === 'INITIAL_PURCHASE' ||
       type === 'RENEWAL' ||
-      type === 'PRODUCT_CHANGE'
+      type === 'PRODUCT_CHANGE' ||
+      type === 'UNCANCELLATION'
     ) {
       // Subscription activated or renewed
       const premiumUntil = rcEvent.expiration_at_ms ? new Date(rcEvent.expiration_at_ms) : null;
-      let planType = 'premium';
-      if (productId && typeof productId === 'string' && productId.toLowerCase().includes('pro')) {
-        planType = 'pro';
-      }
+      const matchedPlan = cfg.subscriptionPlans.find(
+        (p) =>
+          p.id === productId ||
+          (p.playProductId && p.playProductId === productId) ||
+          (p.appStoreProductId && p.appStoreProductId === productId)
+      );
+      const planType =
+        matchedPlan?.planType ??
+        (productId.toLowerCase().includes('pro') ? 'pro' : 'premium');
       await client.query(
-        `UPDATE users SET is_premium = true, premium_plan = $2, premium_until = $3 WHERE id = $1`,
+        `UPDATE users SET is_premium = true, premium_plan = $2, premium_until = $3, updated_at = NOW() WHERE id = $1`,
         [userId, planType, premiumUntil]
       );
-      logger.info(`${planType.toUpperCase()} subscription activated/renewed via RevenueCat`, { userId, premiumUntil });
-    } else if (type === 'CANCELLATION' || type === 'EXPIRATION') {
-      // Subscription cancelled or expired
+      logger.info(`${planType.toUpperCase()} subscription activated/renewed via RevenueCat`, {
+        userId,
+        premiumUntil,
+      });
+    } else if (type === 'EXPIRATION') {
+      // Only revoke access on actual EXPIRATION (CANCELLATION still has remaining paid period!)
       await client.query(
-        `UPDATE users SET is_premium = false, premium_plan = NULL, premium_until = NULL WHERE id = $1`,
+        `UPDATE users SET is_premium = false, premium_plan = NULL, premium_until = NULL, updated_at = NOW() WHERE id = $1`,
         [userId]
       );
-      logger.info('Premium subscription cancelled/expired via RevenueCat', { userId });
+      logger.info('Premium subscription expired via RevenueCat', { userId });
     }
 
     await client.query('COMMIT');

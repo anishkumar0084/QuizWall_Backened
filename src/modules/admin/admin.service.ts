@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { pool, query } from '../../config/database';
+import { logger } from '../../config/logger';
 import { prisma } from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { normalizeStudyGoalSlug } from '../../utils/studyGoal.util';
@@ -316,21 +317,27 @@ export class AdminService {
       throw new HttpError(404, 'User not found');
     }
 
-    const gemsToAdd = Math.max(0, parseInt(String(input.gems || 0), 10));
-    const bonusScoreToAdd = Math.max(0, parseInt(String(input.bonusScore || 0), 10));
+    const parsedGems = parseInt(String(input.gems ?? 0), 10);
+    const parsedBonus = parseInt(String(input.bonusScore ?? 0), 10);
+    const gemsToAdd = Number.isFinite(parsedGems) ? Math.max(0, parsedGems) : 0;
+    const bonusScoreToAdd = Number.isFinite(parsedBonus) ? Math.max(0, parsedBonus) : 0;
 
     if (gemsToAdd === 0 && bonusScoreToAdd === 0) {
       throw new HttpError(400, 'Please specify gems or bonusScore greater than 0');
     }
 
     if (gemsToAdd > 0) {
-      await query(`UPDATE users SET gems = gems + $1 WHERE id = $2`, [gemsToAdd, userId]);
+      await query(`UPDATE users SET gems = COALESCE(gems, 0) + $1 WHERE id = $2`, [gemsToAdd, userId]);
     }
 
     if (bonusScoreToAdd > 0) {
-      await query(`UPDATE users SET total_score = total_score + $1 WHERE id = $2`, [bonusScoreToAdd, userId]);
+      await query(`UPDATE users SET total_score = COALESCE(total_score, 0) + $1 WHERE id = $2`, [bonusScoreToAdd, userId]);
       await query(
-        `UPDATE leaderboard SET total_score = total_score + $1, updated_at = NOW() WHERE user_id = $2`,
+        `INSERT INTO leaderboard (user_id, total_score, total_quizzes, avg_score, updated_at)
+         VALUES ($2, $1, 0, 0, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET
+           total_score = COALESCE(leaderboard.total_score, 0) + $1,
+           updated_at = NOW()`,
         [bonusScoreToAdd, userId]
       );
       await invalidateLeaderboardCaches();
@@ -365,6 +372,7 @@ export class AdminService {
     await query(`UPDATE users SET total_score = 0 WHERE id = $1`, [userId]);
     await query(`UPDATE leaderboard SET total_score = 0, avg_score = 0, updated_at = NOW() WHERE user_id = $1`, [userId]);
     await invalidateLeaderboardCaches();
+    logger.info('Admin reset leaderboard user score', { userId, reason: reason || 'unspecified' });
 
     return { success: true, userId, message: 'User score reset to 0 successfully' };
   }

@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { getBattleOnlineCount } from './battle.socket';
 import { sendNotificationToUser } from '../notifications/fcm-admin.service';
 import { query } from '../../config/database';
+import { logger } from '../../config/logger';
 import { AuthenticatedRequest } from '../../types';
 
 /** Public: connected authenticated clients in `/battle` namespace (for “players online” pulse). */
@@ -64,6 +65,9 @@ export async function challengeFriend(req: AuthenticatedRequest, res: Response):
 
     res.json({ success: true });
   } catch (error) {
+    logger.warn('Failed to send battle challenge notification', {
+      error: error instanceof Error ? error.message : String(error),
+    });
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 }

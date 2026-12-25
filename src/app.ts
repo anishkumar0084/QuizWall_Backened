@@ -54,8 +54,8 @@ app.use(
 );
 app.use(compression());
 app.post('/webhook/razorpay', express.raw({ type: 'application/json' }), razorpayWebhook);
-app.post('/webhook/revenuecat', revenuecatWebhook);
 app.use(express.json({ limit: '10mb' }));
+app.post('/webhook/revenuecat', revenuecatWebhook);
 app.use(requestIdMiddleware);
 app.use(performanceMonitoring);
 

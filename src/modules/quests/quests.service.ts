@@ -301,7 +301,7 @@ async function getDynamicQuestProgress(
 async function ensureAiQuestsCached(
   userId: string,
   targetExam: string,
-  userName: string
+  _userName: string
 ): Promise<QuestDefinition[]> {
   const cacheKey = `user:quests:${userId}`;
   const cached = await redisClient.get(cacheKey);
