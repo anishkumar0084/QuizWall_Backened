@@ -240,12 +240,12 @@ export class AdminService {
 
     if (targetExam && targetExam.toLowerCase() !== 'all') {
       params.push(targetExam.trim().toLowerCase());
-      conditions.push(`LOWER(TRIM(u.target_exam)) = ${params.length}`);
+      conditions.push(`LOWER(TRIM(u.target_exam)) = $${params.length}`);
     }
 
     if (search && search.trim()) {
       params.push(`%${search.trim()}%`);
-      conditions.push(`(u.name ILIKE ${params.length} OR u.email ILIKE ${params.length})`);
+      conditions.push(`(u.name ILIKE $${params.length} OR u.email ILIKE $${params.length})`);
     }
 
     const whereClause = conditions.join(' AND ');
@@ -286,7 +286,7 @@ export class AdminService {
              total_score, total_quizzes, avg_score, updated_at
       FROM ranked
       ORDER BY rank ASC
-      LIMIT ${limitIdx} OFFSET ${offsetIdx}
+      LIMIT $${limitIdx} OFFSET $${offsetIdx}
     `;
     const itemsRes = await query(itemsSql, params);
 
